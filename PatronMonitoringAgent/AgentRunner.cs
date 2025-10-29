@@ -1,11 +1,10 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PatronMonitoringAgent.Common;
-using Serilog;
-using Serilog.Core;
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using PatronMonitoringAgent.Services;
+using LibreHardwareMonitor.Hardware;
 
 namespace PatronMonitoringAgent
 {
@@ -16,9 +15,8 @@ namespace PatronMonitoringAgent
         private ILoggerService logger;
         //private WatchdogService _watchdog;
         private Task _mainLoop;
-
-
         private readonly IServiceProvider provider;
+
         public AgentRunner(IServiceProvider provider)
         {
             this.provider = provider;
@@ -35,32 +33,37 @@ namespace PatronMonitoringAgent
 
         public void Stop()
         {
-            _cts.Cancel();
+            //_cts.Cancel();
             _mainLoop.Wait();
             //_watchdog.Stop();
         }
 
         private async Task MainLoop(CancellationToken ct)
         {
-            var config = this.provider.GetRequiredService<IConfigurationProvider>();
-            var api = this.provider.GetRequiredService<IApiClient>();
-            var remoteCmd = this.provider.GetRequiredService<IRemoteCommandHandler>();
-            var update = this.provider.GetRequiredService<IUpdateService>();
-            var systemMonitor = this.provider.GetRequiredService<ISystemMonitor>();
-            var driveMonitor = this.provider.GetRequiredService<IDriveMonitor>();
+            IConfigurationProvider config = provider.GetRequiredService<IConfigurationProvider>();
+            IRemoteCommandHandler remoteCmd = provider.GetRequiredService<IRemoteCommandHandler>();
+            IUpdateService update = provider.GetRequiredService<IUpdateService>();
+            ISystemMonitor systemMonitor = provider.GetRequiredService<ISystemMonitor>();
+            IDriveMonitor driveMonitor = provider.GetRequiredService<IDriveMonitor>();
+            ILaravelApiClient laravelApiClient = provider.GetRequiredService<ILaravelApiClient>();
+            SessionService sessionService = provider.GetRequiredService<SessionService>();
 
-            logger.Info("Patron Monitoring Agent service running.");
+            logger.Info("Patron Monitoring Agent service starting...");
 
+            // Waiting for API availability
+            await laravelApiClient.WaitForApiAsync(ct);
 
-            // Registration
+            logger.Info("Registering client to server...");
+
             var registrationData = new
             {
                 uuid = config.GetUUID(),
                 hostname = Environment.MachineName,
-                ip_address = provider.GetRequiredService<ISystemMonitor>().GetNetworkInfo().Address,
-                system = provider.GetRequiredService<ISystemMonitor>().GetSystemInfo()
+                ip_address = systemMonitor.GetNetworkInfo().Address,
+                system = systemMonitor.GetSystemInfo()
             };
-            var regResponse = await api.PostAsync("/api/clients/register", registrationData, ct);
+
+            var regResponse = await laravelApiClient.RegisterAsync(registrationData, ct);
 
             if (regResponse.Status != "ok")
             {
@@ -69,60 +72,89 @@ namespace PatronMonitoringAgent
             }
 
             config.SaveToken(regResponse.Token);
+            config.SaveInterval(regResponse.Interval ?? 60);
 
-            if (regResponse.Interval == null)
-            {
-                logger.Error("Invalid interval received from API, using default 60 seconds.");
-                config.SaveInterval(60);
-            } else
-            {
-                config.SaveInterval(regResponse.Interval);
-            }
+            int apiFailureCount = 0;
+            int retryDelay = 30_000; // 30s
+            const int maxRetryDelay = 900_000; // 15min
 
             while (!ct.IsCancellationRequested)
+            {
+                try
                 {
+                    if (laravelApiClient is ILaravelApiClient laravelCheck && !await laravelCheck.IsApiAvailableAsync(ct))
+                        throw new Exception("API unavailable");
+
+                    var heartbeatData = new
+                    {
+                        status = "online",
+                        drives = driveMonitor.GetMappedDrives(),
+                        system_info = systemMonitor.GetSystemInfo(),
+                        system_monitor = systemMonitor.GetCurrentUsage(),
+                        network_info = systemMonitor.GetNetworkInfo(),
+                        session = sessionService.GetSessionInfoAsync().Result,
+                    };
+
+                    Console.WriteLine("Send heartbeat info");
+                    var hbResponse = await laravelApiClient.SendHeartbeatAsync(config.GetUUID(), heartbeatData, ct);
+
+                    if (hbResponse.RemoteCommands != null)
+                        await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);
+
+                    if (!string.IsNullOrEmpty(hbResponse.UpdateUrl))
+                        await update.DownloadAndInstallAsync(hbResponse.UpdateUrl);
+
+                    var logs = SerilogLoggerService.CollectLogs();
+                    var syslogs = systemMonitor.GetSystemLogs();
+
+                    Console.WriteLine("Send logs");
+                    await laravelApiClient.SendLogsAsync(config.GetUUID(), new { logs, system_logs = syslogs }, ct);
+
+                    // Po úspěchu resetuj failovací počítadlo a zpoždění
+                    apiFailureCount = 0;
+                    retryDelay = 30_000;
+                }
+                catch (Exception ex)
+                {
+                    apiFailureCount++;
+                    logger.Warning($"Main loop error (API unavailable?): {ex.Message}");
+
+                    if (apiFailureCount == 5 || apiFailureCount == 9)
+                        logger.Error("API still unavailable after multiple failures.");
+
                     try
                     {
-                        var heartbeatData = new
-                        {
-                            status = "online",
-                            last_error = "",
-                            drives = provider.GetRequiredService<IDriveMonitor>().GetMappedDrives(),
-                            system_monitor = provider.GetRequiredService<ISystemMonitor>().GetCurrentUsage(),
-                            network_info = provider.GetRequiredService<ISystemMonitor>().GetNetworkInfo(),
-                            /// 
-                            /// TODO: implement session monitoring if needed
-                            /// Used namedPipe for session monitoring, but not implemented in this example
-                            ///session_monitor = provider.GetRequiredService<ISessionMonitor>().GetCurrentSession()
-                        };
-
-                        var hbResponse = await api.PostAsync($"/api/clients/{config.GetUUID()}/heartbeat", heartbeatData, ct);
-
-                        if (hbResponse.RemoteCommands != null)
-                            await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);
-
-                        if (!string.IsNullOrEmpty(hbResponse.UpdateUrl))
-                            await update.DownloadAndInstallAsync(hbResponse.UpdateUrl);
-
-                        // Upload logs (structured, system logs)
-                        var logs = SerilogLoggerService.CollectLogs();
-                        var syslogs = provider.GetRequiredService<ISystemMonitor>().GetSystemLogs();
-                        await api.PostAsync($"/api/clients/{config.GetUUID()}/logs", new { log = logs, system_logs = syslogs }, ct);
+                        await Task.Delay(retryDelay, ct);
                     }
-                    catch (Exception ex)
+                    catch (TaskCanceledException)
                     {
-                        logger.Error("Main loop error", ex);
+                        logger.Info("Main loop delay canceled.");
+                        break;
                     }
+
+                    retryDelay = Math.Min(retryDelay * 2, maxRetryDelay);
+                    continue;
+                }
+
+                try
+                {
                     await Task.Delay(config.GetInterval() * 1000, ct);
                 }
+                catch (TaskCanceledException)
+                {
+                    logger.Info("Main loop interval delay canceled.");
+                    break;
+                }
+            }
         }
+
 
         public async Task OnShutdown()
         {
             var config = provider.GetRequiredService<IConfigurationProvider>();
-            var api = provider.GetRequiredService<IApiClient>();
+            var laravelApiClient = provider.GetRequiredService<LaravelApiClient>();
 
-            await api.PostAsync($"/api/clients/{config.GetUUID()}/shutdown", new { status = "shutdown"});
+            await laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = "shutdown" });
         }
     }
 }

@@ -1,7 +1,11 @@
-﻿using System;
+﻿using Microsoft.Extensions.DependencyInjection;
+using System;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
+using PatronMonitoringAgent.Common;
+using PatronMonitoringAgent.Tray.Communication;
+using PatronMonitoringAgent.Services;
 
 namespace PatronMonitoringAgent.Tray
 {
@@ -9,14 +13,16 @@ namespace PatronMonitoringAgent.Tray
     {
         private static Mutex _mutex = null;
 
+
         [STAThread]
         static void Main()
         {
+            IServiceProvider provider = ConfigureServices();
+
             bool isAdmin = IsAdministrator();
             string appName = isAdmin ? "PatronMontiringAgent_Admin" : "PatronMontiringAgent_User";
 
-            bool createdNew;
-            _mutex = new Mutex(true, appName, out createdNew);
+            _mutex = new Mutex(true, appName, out bool createdNew);
 
             if (!createdNew)
             {
@@ -28,7 +34,7 @@ namespace PatronMonitoringAgent.Tray
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            using (var tray = new TrayApplicationContext())
+            using (var tray = new TrayApplicationContext(provider))
             {
                 Application.Run(tray);
             }
@@ -41,6 +47,18 @@ namespace PatronMonitoringAgent.Tray
                 WindowsPrincipal principal = new WindowsPrincipal(identity);
                 return principal.IsInRole(WindowsBuiltInRole.Administrator);
             }
+        }
+
+        public static IServiceProvider ConfigureServices()
+        {
+            ServiceCollection services = new ServiceCollection();
+
+            services.AddSingleton<ISessionProvider, Services.SessionMonitor>();
+            services.AddSingleton<SessionPipeServer>();
+
+            services.AddSingleton<ILoggerService, SerilogLoggerService>();
+
+            return services.BuildServiceProvider();
         }
     }
 }

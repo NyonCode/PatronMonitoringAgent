@@ -1,83 +1,107 @@
-﻿using System;
-using System.Net;
+﻿using PatronMonitoringAgent.Common;
+using Polly;
+using System;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using PatronMonitoringAgent.Common;
-using Newtonsoft.Json;
-using Polly;
 
 namespace PatronMonitoringAgent
 {
-    public class LaravelApiClient : IApiClient
+
+
+    public class LaravelApiClient : ApiClient, ILaravelApiClient
     {
-        private readonly IConfigurationProvider _config;
+
         private readonly ILoggerService _logger;
-        private readonly HttpClient _client;
-        private readonly Polly.AsyncPolicy<HttpResponseMessage> _retryPolicy;
+        private readonly IConfigurationProvider _config;
+
+        public static class Endpoints
+        {
+            public const string HealthCheck = "/api/health";
+            public const string Register = "/api/clients/register";
+            public static string Heartbeat(string uuid) => $"/api/clients/{uuid}/heartbeat";
+            public static string Logs(string uuid) => $"/api/clients/{uuid}/logs";
+            public static string Shutdown(string uuid) => $"/api/clients/{uuid}/shutdown";
+        }
+
+
 
         public LaravelApiClient(IConfigurationProvider config, ILoggerService logger)
+           : base(config, logger)
         {
-            _config = config;
             _logger = logger;
-            _client = new HttpClient { BaseAddress = new Uri("http://localhost:8000/") };
+            _config = config;
+        }
 
-            _retryPolicy = Policy
-                .HandleResult<HttpResponseMessage>(r =>
-                    (int)r.StatusCode == 429 ||
-                    r.StatusCode == HttpStatusCode.RequestTimeout ||
-                    r.StatusCode == HttpStatusCode.ServiceUnavailable)
-                .WaitAndRetryAsync(
-                    5,
-                    (retryAttempt, response, context) =>
+        public async Task<bool> IsApiAvailableAsync(CancellationToken ct)
+        {
+            try
+            {
+                var response = await GetAsync(Endpoints.HealthCheck, ct);
+                return response?.Status == "ok";
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Failed to reach API health endpoint.", ex);
+                return false;
+            }
+        }
+
+        public Task<ApiResponse> RegisterAsync(object data, CancellationToken ct = default)
+            => PostAsync(Endpoints.Register, data, ct);
+
+        public Task<ApiResponse> SendHeartbeatAsync(string uuid, object data, CancellationToken ct = default)
+            => PostAsync(Endpoints.Heartbeat(uuid), data, ct);
+
+        public Task<ApiResponse> SendLogsAsync(string uuid, object data, CancellationToken ct = default)
+            => PostAsync(Endpoints.Logs(uuid), data, ct);
+
+        public Task<ApiResponse> SendShutdownAsync(string uuid, object data, CancellationToken ct = default)
+            => PostAsync(Endpoints.Shutdown(uuid), data, ct);
+
+
+        public async Task WaitForApiAsync(CancellationToken ct)
+        {
+            int failureCount = 0;
+            int delay = 30_000; // 30 sekund
+            const int maxDelay = 900_000; // 15 minut (v milisekundách)
+
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    if (await IsApiAvailableAsync(ct))
                     {
-                        if (response.Result?.Headers?.RetryAfter != null)
-                            return response.Result.Headers.RetryAfter.Delta ?? TimeSpan.FromSeconds(60);
-                        return TimeSpan.FromSeconds(Math.Pow(2, retryAttempt));
-                    },
-                    (result, span, retryCount, context) =>
-                    {
-                        _logger.Warning($"API rate-limit or error, retry {retryCount}, waiting {span.TotalSeconds}s");
-                        return Task.CompletedTask;
+                        _logger.Info("API server is now available.");
+                        break;
                     }
-                );
-        }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("Exception during API availability check.", ex);
+                }
 
-        public async Task<ApiResponse> PostAsync<T>(string endpoint, T data, CancellationToken ct = default)
-        {
-            SetAuthHeader();
-            var content = new StringContent(JsonConvert.SerializeObject(data), System.Text.Encoding.UTF8, "application/json");
-            var response = await _retryPolicy.ExecuteAsync(() => _client.PostAsync(endpoint, content, ct));
-            var json = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.Error($"API POST {endpoint} failed: {json}");
-                return new ApiResponse { Status = "error" };
+                failureCount++;
+
+                _logger.Warning($"API server is unavailable. Retry attempt #{failureCount}. Waiting {delay / 1000} seconds.");
+
+                if (failureCount == 5 || failureCount == 9)
+                {
+                    _logger.Error("API server is still unavailable after multiple attempts.");
+                }
+
+                try
+                {
+                    await Task.Delay(delay, ct);
+                }
+                catch (TaskCanceledException)
+                {
+                    _logger.Info("API availability check was canceled.");
+                    break;
+                }
+
+                delay = Math.Min(delay * 2, maxDelay); // zvyšuj zpoždění až do 15 minut
             }
-            return !string.IsNullOrWhiteSpace(json)
-                ? JsonConvert.DeserializeObject<ApiResponse>(json)
-                : new ApiResponse { Status = "empty" };
-        }
-
-        public async Task<ApiResponse> GetAsync(string endpoint, CancellationToken ct = default)
-        {
-            SetAuthHeader();
-            var response = await _retryPolicy.ExecuteAsync(() => _client.GetAsync(endpoint, ct));
-            var json = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.Error($"API GET {endpoint} failed: {json}");
-                return new ApiResponse { Status = "error" };
-            }
-            return !string.IsNullOrWhiteSpace(json)
-                ? JsonConvert.DeserializeObject<ApiResponse>(json)
-                : new ApiResponse { Status = "empty" };
-        }
-
-        private void SetAuthHeader()
-        {
-            var token = _config.GetToken();
-            _client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         }
     }
 }

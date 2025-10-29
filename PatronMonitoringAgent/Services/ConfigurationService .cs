@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class ConfigurationService : IConfigurationService
     {

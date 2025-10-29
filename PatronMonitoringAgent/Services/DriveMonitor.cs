@@ -2,7 +2,7 @@
 using System.IO;
 using PatronMonitoringAgent.Common;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class DriveMonitor : IDriveMonitor
     {

@@ -4,11 +4,11 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class RegistryConfigurationProvider : IConfigurationProvider
     {
-        private const string RegPath = @"SOFTWARE\NyonCode\PatronMonitoringAgent";
+        private const string RegPath = @"SOFTWARE\NyonCode\Patron Monitoring Agent";
         private const string AesKeyName = "AesKey";
         private const string UUIDName = "UUID";
         private static readonly byte[] AesKey = GetOrCreateAesKey();
@@ -33,8 +33,7 @@ namespace PatronMonitoringAgent
         {
             using (RegistryKey key = Registry.LocalMachine.CreateSubKey(RegPath))
             {
-                var protectedKey = key.GetValue(AesKeyName) as byte[];
-                if (protectedKey != null)
+                if (key.GetValue(AesKeyName) is byte[] protectedKey)
                 {
                     // Decrypt the key using DPAPI
                     return ProtectedData.Unprotect(protectedKey, null, DataProtectionScope.LocalMachine);
@@ -148,8 +147,11 @@ namespace PatronMonitoringAgent
         /// </returns>
         private string GetOrCreateUUID()
         {
-            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(RegPath))
+            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(RegPath, writable: true))
             {
+                if (key == null)
+                    throw new InvalidOperationException("Registry key does not exist.");
+
                 var uuid = key.GetValue(UUIDName) as string;
                 if (string.IsNullOrEmpty(uuid))
                 {

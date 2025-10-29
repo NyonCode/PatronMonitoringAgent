@@ -1,11 +1,9 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PatronMonitoringAgent.Common;
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.ServiceProcess;
-using System.Text;
-using System.Threading.Tasks;
+using PatronMonitoringAgent.Services;
+using PatronMonitoringAgent.Communication;
 
 namespace PatronMonitoringAgent
 {
@@ -17,12 +15,12 @@ namespace PatronMonitoringAgent
         /// </summary>
         static void Main()
         {
-            var serviceProvider = ConfigureServices();
+            IServiceProvider serviceProvider = ConfigureServices();
 
             if (Environment.UserInteractive)
             {
                 // Konzolová verze pro debug
-                var runner = serviceProvider.GetRequiredService<AgentRunner>();
+                AgentRunner runner = serviceProvider.GetRequiredService<AgentRunner>();
                 runner.StartAsync();
                 Console.WriteLine("Running... Press Enter to exit.");
                 Console.ReadLine();
@@ -36,7 +34,7 @@ namespace PatronMonitoringAgent
 
         public static IServiceProvider ConfigureServices()
         {
-            var services = new ServiceCollection();
+            ServiceCollection services = new ServiceCollection();
 
             // Registrace provideru konfigurace (čte z registru)
             services.AddSingleton<IConfigurationProvider, RegistryConfigurationProvider>();
@@ -45,11 +43,16 @@ namespace PatronMonitoringAgent
             // Registrace dalších služeb
             services.AddSingleton<ILoggerService, SerilogLoggerService>();
             services.AddSingleton<IApiClient, LaravelApiClient>();
+            services.AddSingleton<ILaravelApiClient, LaravelApiClient>();
             services.AddSingleton<IDriveMonitor, DriveMonitor>();
             services.AddSingleton<ISystemMonitor, SystemMonitor>();
-            services.AddSingleton<ISessionMonitor, SessionMonitor>();
+            services.AddSingleton<ISessionProvider, SessionMonitor>();
             services.AddSingleton<IRemoteCommandHandler, RemoteCommandHandler>();
             services.AddSingleton<IUpdateService, UpdateService>();
+
+            // Pipe server pro komunikaci s tray aplikací
+            services.AddSingleton<SessionPipeClient>();
+            services.AddSingleton<SessionService>();
 
             // Registrace AgentRunner
             services.AddSingleton<AgentRunner>();

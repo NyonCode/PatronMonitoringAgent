@@ -8,14 +8,17 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.NetworkInformation;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class SystemMonitor : ISystemMonitor
     {
         private readonly Computer _computer;
+        private readonly IntelGpuMonitor _intelGpuMonitor;
 
         public SystemMonitor()
         {
+            _intelGpuMonitor = new IntelGpuMonitor();
+
             _computer = new Computer
             {
                 IsGpuEnabled = true,
@@ -37,6 +40,7 @@ namespace PatronMonitoringAgent
             };
         }
 
+
         public SystemUsage GetCurrentUsage()
         {
             return new SystemUsage
@@ -44,7 +48,6 @@ namespace PatronMonitoringAgent
                 CpuUsagePercent = GetCpuUsagePercent(),
                 RamUsagePercent = GetRamUsagePercent(),
                 GpuUsagePercent = GetGpuUsagePercent(),
-                Disks = GetDiskUsages()
             };
         }
 
@@ -133,6 +136,10 @@ namespace PatronMonitoringAgent
             catch { return 0.0; }
         }
 
+        /// <summary>
+        /// Gets the percentage of RAM usage based on physical memory, not committed memory.
+        /// This method uses the "Available Bytes" counter to calculate the used memory percentage.
+        /// </summary>
         private double GetRamUsagePercent()
         {
             try
@@ -151,24 +158,45 @@ namespace PatronMonitoringAgent
             catch { return 0.0; }
         }
 
+        /// <summary>
+        /// Gets the GPU usage percentage by checking the load sensors of all detected GPUs.
+        /// This method supports NVIDIA, AMD, and Intel GPUs.
+        /// 
         private double GetGpuUsagePercent()
         {
             double? percent = null;
+
             foreach (var hardware in _computer.Hardware)
             {
-                if (hardware.HardwareType == HardwareType.GpuNvidia || hardware.HardwareType == HardwareType.GpuAmd || hardware.HardwareType == HardwareType.GpuIntel)
+                if (hardware.HardwareType == HardwareType.GpuNvidia ||
+                    hardware.HardwareType == HardwareType.GpuAmd)
                 {
                     hardware.Update();
+
                     foreach (var sensor in hardware.Sensors)
                     {
-                        if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Core"))
+                        if (sensor.SensorType == SensorType.Load &&
+                            (sensor.Name.Contains("Core") || sensor.Name.Contains("GPU Core") || sensor.Name.Contains("Total") || sensor.Name.Contains("Load")))
                         {
                             percent = sensor.Value ?? percent;
+                            break;
                         }
                     }
+
+                    if (percent.HasValue)
+                        return Math.Round(percent.Value, 1);
                 }
             }
-            return percent.HasValue ? Math.Round(percent.Value, 1) : 0.0;
+
+            try
+            {
+                int intelGpuUsage = _intelGpuMonitor.GetLatestUtilization();
+                return intelGpuUsage;
+            }
+            catch
+            {
+                return 0.0;
+            }
         }
 
         private List<DiskInfo> GetDisks()
@@ -311,6 +339,12 @@ namespace PatronMonitoringAgent
             }
             catch { }
             return subnetMask;
+        }
+
+        public void Dispose()
+        {
+            _intelGpuMonitor?.Dispose();
+            _computer?.Close();
         }
     }
 }

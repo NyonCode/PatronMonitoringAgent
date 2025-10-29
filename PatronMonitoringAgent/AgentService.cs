@@ -24,9 +24,11 @@ namespace PatronMonitoringAgent
 
         protected override void OnStart(string[] args)
         {
-            ServiceStatus serviceStatus = new ServiceStatus();
-            serviceStatus.dwCurrentState = ServiceState.SERVICE_START_PENDING;
-            serviceStatus.dwWaitHint = 100000;
+            ServiceStatus serviceStatus = new ServiceStatus
+            {
+                dwCurrentState = ServiceState.SERVICE_START_PENDING,
+                dwWaitHint = 100000
+            };
             SetServiceStatus(this.ServiceHandle, ref serviceStatus);
 
             _runner.StartAsync();
@@ -35,11 +37,13 @@ namespace PatronMonitoringAgent
         protected override void OnStop()
         {
             // Update the service state to Stop Pending.
-            ServiceStatus serviceStatus = new ServiceStatus();
-            serviceStatus.dwServiceType = 0x00000010; // SERVICE_WIN32_OWN_PROCESS
-            serviceStatus.dwControlsAccepted = 0x00000001; // SERVICE_ACCEPT_STOP
-            serviceStatus.dwCurrentState = ServiceState.SERVICE_STOP_PENDING;
-            serviceStatus.dwWaitHint = 100000;
+            ServiceStatus serviceStatus = new ServiceStatus
+            {
+                dwServiceType = 0x00000010, // SERVICE_WIN32_OWN_PROCESS
+                dwControlsAccepted = 0x00000001, // SERVICE_ACCEPT_STOP
+                dwCurrentState = ServiceState.SERVICE_STOP_PENDING,
+                dwWaitHint = 100000
+            };
 
             SetServiceStatus(this.ServiceHandle, ref serviceStatus);
 

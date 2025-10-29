@@ -47,7 +47,6 @@ namespace PatronMonitoringAgent.Common
         public double CpuUsagePercent { get; set; }
         public double RamUsagePercent { get; set; }
         public double GpuUsagePercent { get; set; }
-        public List<DiskUsage> Disks { get; set; }
     }
 
     public class SystemNetworkInfo
@@ -73,6 +72,13 @@ namespace PatronMonitoringAgent.Common
         public string EntryType { get; set; }
         public DateTime Time { get; set; }
         public string Message { get; set; }
+    }
+
+    public class LogEntry
+    {
+        public DateTime Time { get; set; }
+        public string Message { get; set; }
+        public string EntryType { get; set; }
     }
 
     public class SessionInfo

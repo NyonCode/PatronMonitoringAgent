@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PatronMonitoringAgent.Common;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class RemoteCommandHandler : IRemoteCommandHandler
     {

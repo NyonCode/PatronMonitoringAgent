@@ -1,25 +1,45 @@
-﻿using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using PatronMonitoringAgent.Common;
 using Serilog;
 using Serilog.Events;
-using Serilog.Formatting.Json;
+using Serilog.Formatting.Compact;
 using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
     public class SerilogLoggerService : ILoggerService
     {
+        const string logDirectory = "logs";
+        const string logFile = "PatronLog.json";
+
         static SerilogLoggerService()
         {
-            System.IO.Directory.CreateDirectory("logs");
+           
+            var logFilePath = Path.Combine(logDirectory, logFile);
+            var fullPath = Path.GetFullPath(logFilePath);
+
+            System.IO.Directory.CreateDirectory(logDirectory);
+
+            if (Directory.Exists(logDirectory))
+            {
+                Console.WriteLine($"Složka '{logDirectory}' byla úspěšně vytvořena nebo už existuje.");
+                Console.WriteLine($"📁 Logovací soubor bude zde: {fullPath}");
+            }
+            else
+            {
+                Console.WriteLine($"❌ Složku '{logDirectory}' se nepodařilo vytvořit.");
+            }
+
+            
 
             Log.Logger = new LoggerConfiguration()
+                .WriteTo.Console()
                 .WriteTo.File(
-                    formatter: new JsonFormatter(),
-                    path: "logs/log.json",
-                    rollingInterval: RollingInterval.Day
+                    formatter: new CompactJsonFormatter(),
+                    path: logFilePath
                 )
                 .WriteTo.EventLog("PatronMonitoringAgent", restrictedToMinimumLevel: LogEventLevel.Error)
                 .CreateLogger();
@@ -37,17 +57,15 @@ namespace PatronMonitoringAgent
 
             try
             {
-                var logDirectory = "logs";
                 if (!Directory.Exists(logDirectory))
                     return logList;
 
-                var logFiles = Directory.GetFiles(logDirectory, "*.json");
+                var logFiles = Directory.GetFiles(logDirectory, logFile);
 
                 foreach (var file in logFiles)
                 {
                     try
                     {
-                        // Otevřít soubor s povolením sdíleného čtení a zápisu
                         using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                         using (var sr = new StreamReader(fs))
                         {
@@ -58,8 +76,17 @@ namespace PatronMonitoringAgent
 
                                 try
                                 {
-                                    var json = JObject.Parse(line);
-                                    logList.Add(json);
+                                    // Převedeme řádek na čitelný JSON objekt
+                                    var logObject = JObject.Parse(line);
+
+                                    var logLine = new LogEntry
+                                    {
+                                        Time = DateTime
+                                            .Parse(logObject["@t"].ToString()),
+                                        Message = logObject["@mt"]?.ToString() ?? "",
+                                        EntryType = logObject["@l"]?.ToString() ?? "Info"
+                                    };
+                                    logList.Add(logLine);
                                 }
                                 catch
                                 {

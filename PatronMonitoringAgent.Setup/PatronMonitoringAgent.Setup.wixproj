@@ -1,6 +1,11 @@
 ﻿<Project Sdk="WixToolset.Sdk/6.0.0">
-  <ItemGroup>
-    <PackageReference Include="WixToolset.Heat" Version="6.0.0" />
+	<PropertyGroup>
+		<NewGuid>$([System.Guid]::NewGuid().ToString().ToUpper())</NewGuid>
+		<DefineConstants>ProductCode=$(NewGuid);MSIProductVersion=1.1.1.6</DefineConstants>
+	</PropertyGroup>
+
+	<ItemGroup>
+    <PackageReference Include="WixToolset.Heat" Version="6.0.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Common\PatronMonitoringAgent.Common.csproj" />

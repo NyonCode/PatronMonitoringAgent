@@ -1,3 +1,9 @@
+C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.dll.config
+C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.dll
+C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.pdb
+C:\bin\Debug\PatronMonitoringAgent.Common.dll.config
+C:\bin\Debug\PatronMonitoringAgent.Common.dll
+C:\bin\Debug\PatronMonitoringAgent.Common.pdb
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\bin\Debug\PatronMonitoringAgent.Common.dll.config
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\bin\Debug\PatronMonitoringAgent.Common.dll
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\bin\Debug\PatronMonitoringAgent.Common.pdb
@@ -14,9 +20,3 @@ C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\obj\Debug\Patr
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\obj\Debug\PatronMo.2A52CE08.Up2Date
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\obj\Debug\PatronMonitoringAgent.Common.dll
 C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\Common\obj\Debug\PatronMonitoringAgent.Common.pdb
-C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.dll.config
-C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.dll
-C:\Users\Ondra\source\repos\NyonCode\PatronMonitoringAgent\bin\Debug\PatronMonitoringAgent.Common.pdb
-C:\bin\Debug\PatronMonitoringAgent.Common.dll.config
-C:\bin\Debug\PatronMonitoringAgent.Common.dll
-C:\bin\Debug\PatronMonitoringAgent.Common.pdb

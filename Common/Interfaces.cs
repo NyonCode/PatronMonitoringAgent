@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,6 +10,16 @@ namespace PatronMonitoringAgent.Common
     {
         Task<ApiResponse> PostAsync<T>(string endpoint, T data, CancellationToken ct = default);
         Task<ApiResponse> GetAsync(string endpoint, CancellationToken ct = default);
+    }
+
+    public interface ILaravelApiClient : IApiClient
+    {
+        Task<bool> IsApiAvailableAsync(CancellationToken ct);
+        Task<ApiResponse> RegisterAsync(object data, CancellationToken ct = default);
+        Task<ApiResponse> SendHeartbeatAsync(string uuid, object data, CancellationToken ct = default);
+        Task<ApiResponse> SendLogsAsync(string uuid, object data, CancellationToken ct = default);
+        Task<ApiResponse> SendShutdownAsync(string uuid, object data, CancellationToken ct = default);
+        Task WaitForApiAsync(CancellationToken ct = default);
     }
 
     public interface IConfigurationProvider
@@ -76,9 +87,10 @@ namespace PatronMonitoringAgent.Common
         IEnumerable<SystemLogEntry> GetSystemLogs(int maxCount = 100);
     }
 
-    public interface ISessionMonitor
+    public interface ISessionProvider
     {
         SessionInfo GetCurrentSession();
+        void OnSessionConnected(NamedPipeServerStream pipeServer);
     }
 
     public interface IWatchdogService

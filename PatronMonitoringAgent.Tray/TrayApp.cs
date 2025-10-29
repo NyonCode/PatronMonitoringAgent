@@ -1,4 +1,6 @@
-﻿using PatronMonitoringAgent.Tray.Properties;
+﻿using Microsoft.Extensions.DependencyInjection;
+using PatronMonitoringAgent.Common;
+using PatronMonitoringAgent.Tray.Communication;
 using System;
 using System.Drawing;
 using System.IO;
@@ -6,7 +8,9 @@ using System.Linq;
 using System.Security.Principal;
 using System.ServiceProcess;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+
 using Timer = System.Windows.Forms.Timer; // Explicitní určení, který Timer se má použít
 
 namespace PatronMonitoringAgent.Tray
@@ -14,8 +18,10 @@ namespace PatronMonitoringAgent.Tray
     public class TrayApplicationContext : ApplicationContext
     {
         private readonly NotifyIcon _notifyIcon;
-
         private Icon _fallbackIcon = SystemIcons.Shield;
+        private readonly IServiceProvider _provider;
+        private readonly SessionPipeServer _pipeServer;
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();
 
         /// <summary>
         /// Gets or sets the fallback icon used when no valid icon file is found.
@@ -32,8 +38,16 @@ namespace PatronMonitoringAgent.Tray
 
 
 
-        public TrayApplicationContext()
+        public TrayApplicationContext(IServiceProvider serviceProvider)
         {
+            _provider = serviceProvider;
+            _pipeServer = _provider.GetRequiredService<SessionPipeServer>();
+
+            Console.WriteLine("Starting Patron Monitoring Agent Tray Application...");
+            Console.WriteLine("Starting pipe server for session monitoring...");
+            StartPipeServer();
+            Console.WriteLine("Pipe server started successfully.");
+
             var contextMenu = new ContextMenuStrip();
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
 
@@ -69,6 +83,11 @@ namespace PatronMonitoringAgent.Tray
             WriteTrayHeartbeat();
         }
 
+        private void StartPipeServer()
+        {
+            Task.Run(() => _pipeServer.StartAsync(_cts.Token));
+        }
+
         private void WriteTrayHeartbeat()
         {
             try
@@ -83,7 +102,7 @@ namespace PatronMonitoringAgent.Tray
 
         private void ShowStatus()
         {
-            var sessionMonitor = new PatronMonitoringAgent.SessionMonitor();
+            ISessionProvider sessionMonitor = _provider.GetRequiredService<ISessionProvider>();
             var session = sessionMonitor.GetCurrentSession();
 
             string info = $"Uživatel: {session.User}\n" +
@@ -141,6 +160,8 @@ namespace PatronMonitoringAgent.Tray
         {
             if (disposing)
             {
+                _cts.Cancel(); // zastav server při ukončení aplikace
+                _cts.Dispose();
                 _heartbeatTimer?.Dispose();
                 _notifyIcon?.Dispose();
             }

@@ -1,20 +1,29 @@
 ﻿using PatronMonitoringAgent.Common;
+using Serilog;
+using Serilog.Core;
 using System;
 using System.Collections.Generic;
+using System.IO.Pipes;
 using System.Linq;
 using System.Management;
 using System.Security.Principal;
 
-namespace PatronMonitoringAgent
+namespace PatronMonitoringAgent.Services
 {
-    public class SessionMonitor : ISessionMonitor
+    public class SessionMonitor : ISessionProvider
     {
+        private readonly ILoggerService _logger;
+        public SessionMonitor(ILoggerService logger)
+        {
+            _logger = logger;
+        }
+
         public SessionInfo GetCurrentSession()
         {
-            var user = Environment.UserName;
-            var sessionStart = GetUserLogonTime();
-            var mappedDrives = DriveMonitorForCurrentUser();
-            var accessiblePaths = GetAccessiblePaths();
+            string user = Environment.UserName;
+            DateTime sessionStart = GetUserLogonTime();
+            List<MappedDrive> mappedDrives = NetworkDriveMonitorForCurrentUser();
+            List<string> accessiblePaths = GetAccessiblePaths();
 
             return new SessionInfo
             {
@@ -32,7 +41,7 @@ namespace PatronMonitoringAgent
                 using (var searcher = new ManagementObjectSearcher(
                     "SELECT * FROM Win32_LogonSession WHERE LogonType = 2 OR LogonType = 10"))
                 {
-                    foreach (ManagementObject session in searcher.Get())
+                    foreach (ManagementObject session in searcher.Get().Cast<ManagementObject>())
                     {
                         var logonId = session["LogonId"].ToString();
                         var startTime = ManagementDateTimeConverter.ToDateTime(session["StartTime"].ToString());
@@ -41,7 +50,7 @@ namespace PatronMonitoringAgent
                         using (var relSearcher = new ManagementObjectSearcher(
                             $"ASSOCIATORS OF {{Win32_LogonSession.LogonId={logonId}}} WHERE AssocClass=Win32_LoggedOnUser Role=Dependent"))
                         {
-                            foreach (ManagementObject rel in relSearcher.Get())
+                            foreach (ManagementObject rel in relSearcher.Get().Cast<ManagementObject>())
                             {
                                 var account = (string)rel["Name"];
                                 var domain = (string)rel["Domain"];
@@ -55,22 +64,26 @@ namespace PatronMonitoringAgent
                     }
                 }
             }
-            catch { }
+            catch(Exception ex)
+            {
+                _logger.Error("Failed to retrieve user logon time.", ex);
+            }
             // Fallback (pokud nejde zjistit): aktuální čas
+            //_logger.Warning("Could not determine user logon time, returning current time instead.");
             return DateTime.Now;
         }
 
-        private List<MappedDrive> DriveMonitorForCurrentUser()
+        private List<MappedDrive> NetworkDriveMonitorForCurrentUser()
         {
-            
+            var result = new List<MappedDrive>();
+
             try
             {
-                var result = new List<MappedDrive>();
                 foreach (var drive in Environment.GetLogicalDrives())
                 {
-                    // Získání síťových jednotek
                     var driveInfo = new System.IO.DriveInfo(drive);
-                    if (driveInfo.DriveType == System.IO.DriveType.Network)
+
+                    if (driveInfo.DriveType == System.IO.DriveType.Network && IsDriveAccessible(driveInfo))
                     {
                         result.Add(new MappedDrive
                         {
@@ -78,12 +91,32 @@ namespace PatronMonitoringAgent
                             Path = driveInfo.Name
                         });
                     }
+                    else
+                    {
+                        _logger.Warning($"Network drive {drive} is not a network drive or is not accessible.");
+                    }
+
                 }
-                return result;
             }
-            catch
+            catch(Exception ex)
             {
-                return new List<MappedDrive>();
+               _logger.Error("Failed to retrieve network drives for current user.", ex);
+            }
+
+            return result;
+
+        }
+
+        private bool IsDriveAccessible(System.IO.DriveInfo driveInfo)
+        {
+            try
+            {
+                return System.IO.Directory.Exists(driveInfo.RootDirectory.FullName);
+            }
+            catch(Exception ex)
+            {
+                _logger.Error($"Error checking accessibility for drive {driveInfo.Name}", ex);
+                return false;
             }
         }
 
@@ -96,6 +129,11 @@ namespace PatronMonitoringAgent
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
             };
             return paths;
+        }
+
+        public void OnSessionConnected(NamedPipeServerStream pipeServer)
+        {
+            throw new NotImplementedException();
         }
     }
 }
