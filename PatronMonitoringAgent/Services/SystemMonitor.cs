@@ -7,18 +7,16 @@ using LibreHardwareMonitor.Hardware;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.NetworkInformation;
+using PatronMonitoringAgent.Support;
 
-namespace PatronMonitoringAgent.Services
+namespace PatronMonitoringAgent
 {
     public class SystemMonitor : ISystemMonitor
     {
         private readonly Computer _computer;
-        private readonly IntelGpuMonitor _intelGpuMonitor;
 
         public SystemMonitor()
         {
-            _intelGpuMonitor = new IntelGpuMonitor();
-
             _computer = new Computer
             {
                 IsGpuEnabled = true,
@@ -32,14 +30,13 @@ namespace PatronMonitoringAgent.Services
         {
             return new SystemInfo
             {
-                OS = Environment.OSVersion.ToString(),
+                OS = WindowsVersionTranslator.GetFriendlyOSName(),
                 CPU = GetCpuName(),
                 RAM = $"{(GetTotalMemory() / (1024 * 1024 * 1024))}GB",
                 GPU = GetGpuName(),
                 Disks = GetDiskUsages()
             };
         }
-
 
         public SystemUsage GetCurrentUsage()
         {
@@ -136,10 +133,6 @@ namespace PatronMonitoringAgent.Services
             catch { return 0.0; }
         }
 
-        /// <summary>
-        /// Gets the percentage of RAM usage based on physical memory, not committed memory.
-        /// This method uses the "Available Bytes" counter to calculate the used memory percentage.
-        /// </summary>
         private double GetRamUsagePercent()
         {
             try
@@ -159,44 +152,118 @@ namespace PatronMonitoringAgent.Services
         }
 
         /// <summary>
-        /// Gets the GPU usage percentage by checking the load sensors of all detected GPUs.
-        /// This method supports NVIDIA, AMD, and Intel GPUs.
-        /// 
+        /// Získá aktuální zatížení GPU v procentech.
+        /// Podporuje NVIDIA, AMD a Intel GPU.
+        /// </summary>
+        /// <returns>Zatížení GPU v procentech (0-100), nebo 0 pokud není k dispozici</returns>
         private double GetGpuUsagePercent()
         {
             double? percent = null;
 
             foreach (var hardware in _computer.Hardware)
             {
+                // Zkontrolujeme všechny typy GPU
                 if (hardware.HardwareType == HardwareType.GpuNvidia ||
-                    hardware.HardwareType == HardwareType.GpuAmd)
+                    hardware.HardwareType == HardwareType.GpuAmd ||
+                    hardware.HardwareType == HardwareType.GpuIntel)
                 {
                     hardware.Update();
 
-                    foreach (var sensor in hardware.Sensors)
+                    // Prioritní seznam názvů senzorů pro různé GPU
+                    // - NVIDIA obvykle používá "GPU Core" nebo "D3D 3D"
+                    // - AMD používá "GPU Core" nebo "D3D 3D"
+                    // - Intel používá "GPU Core"
+                    var prioritySensorNames = new[] { "gpu core", "d3d 3d", "3d" };
+
+                    // Nejprve hledáme prioritní senzory
+                    foreach (var priorityName in prioritySensorNames)
                     {
-                        if (sensor.SensorType == SensorType.Load &&
-                            (sensor.Name.Contains("Core") || sensor.Name.Contains("GPU Core") || sensor.Name.Contains("Total") || sensor.Name.Contains("Load")))
+                        var sensor = hardware.Sensors.FirstOrDefault(s =>
+                            s.SensorType == SensorType.Load &&
+                            s.Name.ToLower().Contains(priorityName));
+
+                        if (sensor != null && sensor.Value.HasValue)
                         {
-                            percent = sensor.Value ?? percent;
+                            percent = sensor.Value;
                             break;
                         }
                     }
 
+                    // Pokud jsme nenašli prioritní senzor, vezmeme jakýkoliv Load senzor
+                    if (!percent.HasValue)
+                    {
+                        var loadSensor = hardware.Sensors.FirstOrDefault(s =>
+                            s.SensorType == SensorType.Load);
+
+                        if (loadSensor != null && loadSensor.Value.HasValue)
+                        {
+                            percent = loadSensor.Value;
+                        }
+                    }
+
+                    // Pokud jsme našli hodnotu, můžeme skončit (první GPU)
                     if (percent.HasValue)
-                        return Math.Round(percent.Value, 1);
+                        break;
                 }
             }
 
-            try
+            return percent.HasValue ? Math.Round(percent.Value, 1) : 0.0;
+        }
+
+        /// <summary>
+        /// Získá detailní informace o všech dostupných GPU a jejich zatížení.
+        /// Vhodné pro debugging nebo pro podporu multi-GPU systémů.
+        /// </summary>
+        /// <returns>Slovník s názvy GPU a jejich zatížením</returns>
+        private Dictionary<string, double> GetAllGpuUsages()
+        {
+            var gpuUsages = new Dictionary<string, double>();
+
+            foreach (var hardware in _computer.Hardware)
             {
-                int intelGpuUsage = _intelGpuMonitor.GetLatestUtilization();
-                return intelGpuUsage;
+                if (hardware.HardwareType == HardwareType.GpuNvidia ||
+                    hardware.HardwareType == HardwareType.GpuAmd ||
+                    hardware.HardwareType == HardwareType.GpuIntel)
+                {
+                    hardware.Update();
+
+                    var prioritySensorNames = new[] { "gpu core", "d3d 3d", "3d" };
+                    double? usage = null;
+
+                    // Hledáme prioritní senzory
+                    foreach (var priorityName in prioritySensorNames)
+                    {
+                        var sensor = hardware.Sensors.FirstOrDefault(s =>
+                            s.SensorType == SensorType.Load &&
+                            s.Name.ToLower().Contains(priorityName));
+
+                        if (sensor != null && sensor.Value.HasValue)
+                        {
+                            usage = sensor.Value;
+                            break;
+                        }
+                    }
+
+                    // Fallback na jakýkoliv Load senzor
+                    if (!usage.HasValue)
+                    {
+                        var loadSensor = hardware.Sensors.FirstOrDefault(s =>
+                            s.SensorType == SensorType.Load);
+
+                        if (loadSensor != null && loadSensor.Value.HasValue)
+                        {
+                            usage = loadSensor.Value;
+                        }
+                    }
+
+                    if (usage.HasValue)
+                    {
+                        gpuUsages[hardware.Name] = Math.Round(usage.Value, 1);
+                    }
+                }
             }
-            catch
-            {
-                return 0.0;
-            }
+
+            return gpuUsages;
         }
 
         private List<DiskInfo> GetDisks()
@@ -339,12 +406,6 @@ namespace PatronMonitoringAgent.Services
             }
             catch { }
             return subnetMask;
-        }
-
-        public void Dispose()
-        {
-            _intelGpuMonitor?.Dispose();
-            _computer?.Close();
         }
     }
 }

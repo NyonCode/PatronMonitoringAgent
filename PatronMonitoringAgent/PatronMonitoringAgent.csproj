@@ -55,6 +55,9 @@
   <PropertyGroup>
     <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationManifest>Support\Windows_translator_readme.md</ApplicationManifest>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="Dia2Lib, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Diagnostics.Tracing.TraceEvent.3.1.22\lib\netstandard2.0\Dia2Lib.dll</HintPath>
@@ -237,10 +240,14 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\UpdateService.cs" />
     <Compile Include="Services\WatchdogService.cs" />
+    <Compile Include="Support\WindowsVersionTranslator.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
+    <None Include="app.manifest" />
     <None Include="packages.config" />
+    <None Include="Support\Windows_translator_quickstart.md" />
+    <None Include="Support\Windows_translator_readme.md" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Common\PatronMonitoringAgent.Common.csproj">

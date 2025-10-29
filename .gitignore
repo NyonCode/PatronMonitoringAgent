@@ -364,6 +364,14 @@ FodyWeavers.xsd
 
 # Ignore build output directories
 PatronMonitoringAgent/bin/
+PatronMonitoringAgent/obj
 PatronMonitoringAgent.Tray/bin/
+PatronMonitoringAgent.Tray/obj/
 PatronMonitoringAgent.Tests/bin/
+PatronMonitoringAgent.Tests/obj/
 Common/bin/
+obj/
+Common.Tests/bin/
+Common/obj/
+Common/bin
+packages/
