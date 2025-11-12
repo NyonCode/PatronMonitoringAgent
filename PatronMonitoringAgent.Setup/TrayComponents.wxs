@@ -21,6 +21,21 @@
 				Source="$(var.PatronMonitoringAgent.Tray.TargetDir)PatronMonitoringAgent.Tray.exe.config"
 				KeyPath="no"/>
 		  </Component>
+
+		  <!-- Autostart zástupce -->
+		  <!--
+		  <Component Id="cmp_Tray_Startup" Guid="A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D" Directory="StartupFolder">
+			  <Shortcut
+				  Id="sct_TrayStartup"
+				  Name="Patron Monitoring Agent"
+				  Description="Patron Monitoring Agent - System Tray"
+				  Target="[INSTALLFOLDER]PatronMonitoringAgent.Tray.exe"
+				  WorkingDirectory="INSTALLFOLDER"
+				  Icon="AppIcon"/>
+			  <RemoveFolder Id="rmv_StartupFolder" On="uninstall"/>
+			  <RegistryValue Root="HKCU" Key="Software\NyonCode\Patron Monitoring Agent" Name="TrayStartup" Type="integer" Value="1" KeyPath="yes"/>
+		  </Component>
+		  -->
 	  </ComponentGroup>
   </Fragment>
 </Wix>

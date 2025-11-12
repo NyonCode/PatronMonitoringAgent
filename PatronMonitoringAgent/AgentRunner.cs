@@ -13,7 +13,7 @@ namespace PatronMonitoringAgent
     {
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private ILoggerService logger;
-        //private WatchdogService _watchdog;
+        private WatchdogService _watchdog;
         private Task _mainLoop;
         private readonly IServiceProvider provider;
 
@@ -25,17 +25,17 @@ namespace PatronMonitoringAgent
 
         public void StartAsync()
         {
-            //_watchdog = new WatchdogService(logger);
-            //_watchdog.Start();
+            _watchdog = new WatchdogService(logger);
+            _watchdog.Start();
 
             _mainLoop = Task.Run(() => MainLoop(_cts.Token));
         }
 
         public void Stop()
         {
-            //_cts.Cancel();
+            _cts.Cancel();
             _mainLoop.Wait();
-            //_watchdog.Stop();
+            _watchdog.Stop();
         }
 
         private async Task MainLoop(CancellationToken ct)
@@ -82,6 +82,12 @@ namespace PatronMonitoringAgent
             {
                 try
                 {
+                    // Report watchdog heartbeat
+                    if (_watchdog != null)
+                    {
+                        (_watchdog as WatchdogService)?.ReportAgentAlive();
+                    }
+
                     if (laravelApiClient is ILaravelApiClient laravelCheck && !await laravelCheck.IsApiAvailableAsync(ct))
                         throw new Exception("API unavailable");
 

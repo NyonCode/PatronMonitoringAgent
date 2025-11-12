@@ -26,7 +26,7 @@ namespace PatronMonitoringAgent
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             };
 
-            _client = new HttpClient { BaseAddress = new Uri("http://localhost:8000/") };
+            _client = new HttpClient { BaseAddress = new Uri("https://patronmonitoring.cz/") };
 
             _retryPolicy = Policy
                 .HandleResult<HttpResponseMessage>(r =>

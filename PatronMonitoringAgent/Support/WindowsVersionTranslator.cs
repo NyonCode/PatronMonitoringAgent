@@ -1,382 +1,405 @@
-﻿using System;
+﻿using Microsoft.Win32;
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Management;
-using System.Text;
-using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace PatronMonitoringAgent.Support
 {
     /// <summary>
-    /// Překladač Windows verzí z technických identifikátorů na uživatelsky přívětivé názvy.
+    /// Provides comprehensive Windows version detection and translation with caching support.
+    /// Detects Windows client versions, Server versions, Insider builds, and LTSC/LTSB editions.
     /// </summary>
-    public static class WindowsVersionTranslator
+    public class WindowsVersionTranslator
     {
-        /// <summary>
-        /// Převede technický název OS (např. "Microsoft Windows NT 6.2.9200.0") na přívětivý název (např. "Windows 8").
-        /// </summary>
-        /// <param name="technicalVersion">Technická verze OS z Environment.OSVersion.ToString()</param>
-        /// <returns>Uživatelsky přívětivý název OS</returns>
-        public static string GetFriendlyOSName(string technicalVersion = null)
+        private static WindowsVersionInfo _cachedVersionInfo;
+        private static DateTime _cacheTimestamp = DateTime.MinValue;
+        private static readonly TimeSpan CacheExpiration = TimeSpan.FromHours(1);
+        private static readonly object _cacheLock = new object();
+
+        #region P/Invoke Declarations
+
+        [DllImport("ntdll.dll", SetLastError = true)]
+        private static extern int RtlGetVersion(ref OSVERSIONINFOEX versionInfo);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OSVERSIONINFOEX
         {
-            if (string.IsNullOrEmpty(technicalVersion))
-            {
-                technicalVersion = Environment.OSVersion.ToString();
-            }
-
-            // Extrahujeme číslo verze z řetězce
-            var version = ExtractVersion(technicalVersion);
-
-            if (version == null)
-            {
-                return GetDetailedOSName(); // Fallback na WMI
-            }
-
-            // Mapování verzí Windows
-            string osName = MapVersionToName(version);
-
-            // Pokud se nepodařilo určit z verze, použijeme WMI
-            if (osName.StartsWith("Windows NT") || osName.StartsWith("Unknown"))
-            {
-                return GetDetailedOSName();
-            }
-
-            // Přidáme informaci o architektuře
-            string architecture = Environment.Is64BitOperatingSystem ? " (64-bit)" : " (32-bit)";
-
-            return osName + architecture;
+            public int dwOSVersionInfoSize;
+            public int dwMajorVersion;
+            public int dwMinorVersion;
+            public int dwBuildNumber;
+            public int dwPlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+            public string szCSDVersion;
+            public ushort wServicePackMajor;
+            public ushort wServicePackMinor;
+            public ushort wSuiteMask;
+            public byte wProductType;
+            public byte wReserved;
         }
 
+        private const byte VER_NT_WORKSTATION = 0x0000001;
+        private const byte VER_NT_DOMAIN_CONTROLLER = 0x0000002;
+        private const byte VER_NT_SERVER = 0x0000003;
+
+        #endregion
+
         /// <summary>
-        /// Extrahuje Version objekt z technického řetězce.
+        /// Gets the current Windows version information with caching.
         /// </summary>
-        private static Version ExtractVersion(string technicalVersion)
+        public static WindowsVersionInfo GetWindowsVersion()
         {
-            try
+            lock (_cacheLock)
             {
-                // Hledáme vzor čísla verze: X.Y.Z.W
-                var match = Regex.Match(technicalVersion, @"(\d+)\.(\d+)\.(\d+)\.?(\d+)?");
-
-                if (match.Success)
+                if (_cachedVersionInfo != null &&
+                    DateTime.UtcNow - _cacheTimestamp < CacheExpiration)
                 {
-                    int major = int.Parse(match.Groups[1].Value);
-                    int minor = int.Parse(match.Groups[2].Value);
-                    int build = int.Parse(match.Groups[3].Value);
-                    int revision = match.Groups[4].Success ? int.Parse(match.Groups[4].Value) : 0;
-
-                    return new Version(major, minor, build, revision);
+                    return _cachedVersionInfo;
                 }
 
-                // Pokusíme se použít Environment.OSVersion.Version
-                return Environment.OSVersion.Version;
-            }
-            catch
-            {
-                return Environment.OSVersion.Version;
+                _cachedVersionInfo = DetectWindowsVersion();
+                _cacheTimestamp = DateTime.UtcNow;
+                return _cachedVersionInfo;
             }
         }
 
         /// <summary>
-        /// Mapuje číslo verze Windows na přívětivý název.
+        /// Asynchronously gets the current Windows version information.
         /// </summary>
-        private static string MapVersionToName(Version version)
+        public static Task<WindowsVersionInfo> GetWindowsVersionAsync()
         {
-            int major = version.Major;
-            int minor = version.Minor;
-            int build = version.Build;
-
-            // Windows 11 (Build 22000+)
-            if (major == 10 && minor == 0 && build >= 22000)
-            {
-                return GetWindows11Edition(build);
-            }
-
-            // Windows 10 (Build 10240 - 21999)
-            if (major == 10 && minor == 0 && build < 22000)
-            {
-                return GetWindows10Version(build);
-            }
-
-            // Windows 8.1
-            if (major == 6 && minor == 3)
-            {   
-                return "Windows 8.1";
-            }
-
-            // Windows 8
-            if (major == 6 && minor == 2)
-            {
-                return "Windows 8";
-            }
-
-            // Windows 7
-            if (major == 6 && minor == 1)
-            {
-                return GetWindows7Edition();
-            }
-
-            // Windows Vista
-            if (major == 6 && minor == 0)
-            {
-                return GetWindowsVistaEdition();
-            }
-
-            // Windows XP
-            if (major == 5 && minor == 1)
-            {
-                return "Windows XP";
-            }
-
-            // Windows XP 64-bit / Windows Server 2003
-            if (major == 5 && minor == 2)
-            {
-                return Environment.Is64BitOperatingSystem ? "Windows XP Professional x64" : "Windows Server 2003";
-            }
-
-            // Windows 2000
-            if (major == 5 && minor == 0)
-            {
-                return "Windows 2000";
-            }
-
-            // Pokud neznáme verzi
-            return $"Windows NT {major}.{minor}.{build}";
+            return Task.Run(() => GetWindowsVersion());
         }
 
         /// <summary>
-        /// Určí edici Windows 11 na základě build čísla.
+        /// Clears the cached version information, forcing a fresh detection on next call.
         /// </summary>
-        private static string GetWindows11Edition(int build)
+        public static void ClearCache()
         {
-            string baseName = "Windows 11";
-
-            // Windows 11 verze
-            if (build >= 26100) return baseName + " 24H2";      // Version 24H2 (2024)
-            if (build >= 22631) return baseName + " 23H2";      // Version 23H2 (2023)
-            if (build >= 22621) return baseName + " 22H2";      // Version 22H2 (2022)
-            if (build >= 22000) return baseName + " 21H2";      // Original release (2021)
-
-            return baseName;
+            lock (_cacheLock)
+            {
+                _cachedVersionInfo = null;
+                _cacheTimestamp = DateTime.MinValue;
+            }
         }
 
         /// <summary>
-        /// Určí verzi Windows 10 na základě build čísla.
+        /// Gets a friendly display name for the current Windows version.
         /// </summary>
-        private static string GetWindows10Version(int build)
+        public static string GetFriendlyName()
         {
-            string baseName = "Windows 10";
-
-            // Windows 10 verze (od nejnovější)
-            if (build >= 19045) return baseName + " 22H2";      // Version 22H2
-            if (build >= 19044) return baseName + " 21H2";      // Version 21H2
-            if (build >= 19043) return baseName + " 21H1";      // Version 21H1
-            if (build >= 19042) return baseName + " 20H2";      // Version 20H2
-            if (build >= 19041) return baseName + " 2004";      // Version 2004
-            if (build >= 18363) return baseName + " 1909";      // Version 1909
-            if (build >= 18362) return baseName + " 1903";      // Version 1903
-            if (build >= 17763) return baseName + " 1809";      // Version 1809
-            if (build >= 17134) return baseName + " 1803";      // Version 1803
-            if (build >= 16299) return baseName + " 1709";      // Version 1709
-            if (build >= 15063) return baseName + " 1703";      // Version 1703
-            if (build >= 14393) return baseName + " 1607";      // Version 1607
-            if (build >= 10586) return baseName + " 1511";      // Version 1511
-            if (build >= 10240) return baseName + " 1507";      // Original release
-
-            return baseName;
+            var version = GetWindowsVersion();
+            return version.FriendlyName;
         }
 
         /// <summary>
-        /// Určí edici Windows 7 pomocí WMI.
+        /// Asynchronously gets a friendly display name for the current Windows version.
         /// </summary>
-        private static string GetWindows7Edition()
+        public static async Task<string> GetFriendlyNameAsync()
         {
-            try
-            {
-                string edition = GetProductName();
-                if (!string.IsNullOrEmpty(edition) && edition.Contains("Windows 7"))
-                {
-                    return edition;
-                }
-                return "Windows 7";
-            }
-            catch
-            {
-                return "Windows 7";
-            }
+            var version = await GetWindowsVersionAsync();
+            return version.FriendlyName;
         }
 
         /// <summary>
-        /// Určí edici Windows Vista pomocí WMI.
-        /// </summary>
-        private static string GetWindowsVistaEdition()
-        {
-            try
-            {
-                string edition = GetProductName();
-                if (!string.IsNullOrEmpty(edition) && edition.Contains("Vista"))
-                {
-                    return edition;
-                }
-                return "Windows Vista";
-            }
-            catch
-            {
-                return "Windows Vista";
-            }
-        }
-
-        /// <summary>
-        /// Získá detailní název OS pomocí WMI (Windows Management Instrumentation).
-        /// Toto je nejspolehlivější metoda pro moderní systémy.
-        /// </summary>
-        private static string GetDetailedOSName()
-        {
-            try
-            {
-                string productName = GetProductName();
-
-                if (!string.IsNullOrEmpty(productName))
-                {
-                    // Přidáme architekturu
-                    string architecture = Environment.Is64BitOperatingSystem ? " (64-bit)" : " (32-bit)";
-
-                    // Odstraníme duplicitní zmínky o architektuře, pokud už jsou v názvu
-                    productName = productName.Replace(" x64", "").Replace(" (64-bit)", "");
-
-                    return productName.Trim() + architecture;
-                }
-
-                // Fallback
-                return Environment.OSVersion.VersionString;
-            }
-            catch
-            {
-                return Environment.OSVersion.VersionString;
-            }
-        }
-
-        /// <summary>
-        /// Získá název produktu z registru nebo WMI.
-        /// </summary>
-        private static string GetProductName()
-        {
-            try
-            {
-                // Pokus o čtení z registru (rychlejší)
-                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
-                {
-                    if (key != null)
-                    {
-                        var productName = key.GetValue("ProductName")?.ToString();
-                        var displayVersion = key.GetValue("DisplayVersion")?.ToString();
-                        var currentBuild = key.GetValue("CurrentBuild")?.ToString();
-
-                        if (!string.IsNullOrEmpty(productName))
-                        {
-                            // Pro Windows 10/11 přidáme verzi pokud je k dispozici
-                            if (productName.StartsWith("Windows 10") || productName.StartsWith("Windows 11"))
-                            {
-                                if (!string.IsNullOrEmpty(displayVersion))
-                                {
-                                    return $"{productName} {displayVersion}";
-                                }
-                                else if (!string.IsNullOrEmpty(currentBuild))
-                                {
-                                    int build;
-                                    if (int.TryParse(currentBuild, out build))
-                                    {
-                                        if (productName.StartsWith("Windows 11"))
-                                        {
-                                            return GetWindows11Edition(build);
-                                        }
-                                        else
-                                        {
-                                            return GetWindows10Version(build);
-                                        }
-                                    }
-                                }
-                            }
-
-                            return productName;
-                        }
-                    }
-                }
-
-                // Fallback na WMI (pomalejší, ale funguje vždy)
-                using (var searcher = new ManagementObjectSearcher("SELECT Caption FROM Win32_OperatingSystem"))
-                {
-                    foreach (var os in searcher.Get())
-                    {
-                        return os["Caption"]?.ToString();
-                    }
-                }
-            }
-            catch
-            {
-                // Ignorujeme chyby a vrátíme null
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Získá kompletní informace o OS včetně Service Pack, architektury a build čísla.
-        /// </summary>
-        public static string GetDetailedOSInfo()
-        {
-            try
-            {
-                string osName = GetFriendlyOSName();
-                var version = Environment.OSVersion.Version;
-                string servicePack = Environment.OSVersion.ServicePack;
-
-                string result = osName;
-
-                // Přidáme Service Pack pokud existuje
-                if (!string.IsNullOrEmpty(servicePack))
-                {
-                    result += $" {servicePack}";
-                }
-
-                // Přidáme build číslo
-                result += $" (Build {version.Build})";
-
-                return result;
-            }
-            catch
-            {
-                return GetFriendlyOSName();
-            }
-        }
-
-        /// <summary>
-        /// Zjistí, zda běží Windows Server.
+        /// Checks if the current Windows version is a Server edition.
         /// </summary>
         public static bool IsWindowsServer()
         {
-            try
-            {
-                string productName = GetProductName();
-                return productName != null && productName.Contains("Server");
-            }
-            catch
-            {
-                return false;
-            }
+            var version = GetWindowsVersion();
+            return version.IsServer;
         }
 
         /// <summary>
-        /// Vrací zkrácenou verzi názvu OS (bez architektury a build čísla).
+        /// Checks if the current Windows version is an LTSC/LTSB edition.
         /// </summary>
-        public static string GetShortOSName()
+        public static bool IsLTSC()
         {
-            string fullName = GetFriendlyOSName();
+            var version = GetWindowsVersion();
+            return version.IsLTSC;
+        }
 
-            // Odstraníme architekturu
-            fullName = fullName.Replace(" (64-bit)", "").Replace(" (32-bit)", "");
+        /// <summary>
+        /// Checks if the current Windows is running an Insider build.
+        /// </summary>
+        public static bool IsInsiderBuild()
+        {
+            var version = GetWindowsVersion();
+            return version.IsInsiderBuild;
+        }
 
-            return fullName.Trim();
+        private static WindowsVersionInfo DetectWindowsVersion()
+        {
+            var versionInfo = new WindowsVersionInfo();
+
+            // Get accurate version info using RtlGetVersion
+            var osVersionInfo = new OSVERSIONINFOEX
+            {
+                dwOSVersionInfoSize = Marshal.SizeOf(typeof(OSVERSIONINFOEX))
+            };
+
+            if (RtlGetVersion(ref osVersionInfo) == 0)
+            {
+                versionInfo.MajorVersion = osVersionInfo.dwMajorVersion;
+                versionInfo.MinorVersion = osVersionInfo.dwMinorVersion;
+                versionInfo.BuildNumber = osVersionInfo.dwBuildNumber;
+                // VER_NT_WORKSTATION (1) = Client/Workstation
+                // VER_NT_DOMAIN_CONTROLLER (2) = Domain Controller
+                // VER_NT_SERVER (3) = Server
+                versionInfo.IsServer = osVersionInfo.wProductType == VER_NT_SERVER ||
+                                      osVersionInfo.wProductType == VER_NT_DOMAIN_CONTROLLER;
+            }
+            else
+            {
+                // Fallback to Environment if RtlGetVersion fails
+                var version = Environment.OSVersion.Version;
+                versionInfo.MajorVersion = version.Major;
+                versionInfo.MinorVersion = version.Minor;
+                versionInfo.BuildNumber = version.Build;
+                versionInfo.IsServer = false; // Default to workstation if detection fails
+            }
+
+            // Get additional information from Registry
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (key != null)
+                    {
+                        versionInfo.ProductName = key.GetValue("ProductName")?.ToString() ?? "Unknown";
+                        versionInfo.DisplayVersion = key.GetValue("DisplayVersion")?.ToString();
+                        versionInfo.ReleaseId = key.GetValue("ReleaseId")?.ToString();
+                        versionInfo.CurrentBuild = key.GetValue("CurrentBuild")?.ToString();
+                        versionInfo.UBR = Convert.ToInt32(key.GetValue("UBR") ?? 0);
+                        versionInfo.EditionID = key.GetValue("EditionID")?.ToString();
+                        versionInfo.CompositionEditionID = key.GetValue("CompositionEditionID")?.ToString();
+
+                        // Check for Insider build
+                        var flightSigning = key.GetValue("FlightSigning");
+                        versionInfo.IsInsiderBuild = flightSigning != null && flightSigning.ToString() == "1";
+
+                        // Double-check server detection from ProductName if RtlGetVersion might be wrong
+                        if (!versionInfo.IsServer && !string.IsNullOrEmpty(versionInfo.ProductName))
+                        {
+                            var productLower = versionInfo.ProductName.ToLowerInvariant();
+                            versionInfo.IsServer = productLower.Contains("server");
+                        }
+                        // Also check if wrongly detected as server on client OS
+                        else if (versionInfo.IsServer && !string.IsNullOrEmpty(versionInfo.ProductName))
+                        {
+                            var productLower = versionInfo.ProductName.ToLowerInvariant();
+                            // If ProductName clearly indicates client OS, override server detection
+                            if (!productLower.Contains("server") &&
+                                (productLower.Contains("windows 10") ||
+                                 productLower.Contains("windows 11") ||
+                                 productLower.Contains("windows 8") ||
+                                 productLower.Contains("windows 7")))
+                            {
+                                versionInfo.IsServer = false;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { /* Ignore registry read errors */ }
+
+            // Detect LTSC/LTSB
+            versionInfo.IsLTSC = DetectLTSC(versionInfo.EditionID, versionInfo.ProductName);
+
+            // Build friendly name
+            versionInfo.FriendlyName = BuildFriendlyName(versionInfo);
+
+            // Get detailed version string
+            versionInfo.FullVersion = $"{versionInfo.MajorVersion}.{versionInfo.MinorVersion}.{versionInfo.BuildNumber}.{versionInfo.UBR}";
+
+            return versionInfo;
+        }
+
+        private static bool DetectLTSC(string editionId, string productName)
+        {
+            if (string.IsNullOrEmpty(editionId) && string.IsNullOrEmpty(productName))
+                return false;
+
+            var editionLower = editionId?.ToLowerInvariant() ?? "";
+            var productLower = productName?.ToLowerInvariant() ?? "";
+
+            return editionLower.Contains("ltsc") ||
+                   editionLower.Contains("ltsb") ||
+                   productLower.Contains("ltsc") ||
+                   productLower.Contains("ltsb");
+        }
+
+        private static string BuildFriendlyName(WindowsVersionInfo info)
+        {
+            if (info.IsServer)
+            {
+                return GetServerFriendlyName(info);
+            }
+            else
+            {
+                return GetClientFriendlyName(info);
+            }
+        }
+
+        private static string GetClientFriendlyName(WindowsVersionInfo info)
+        {
+            string baseName = "Windows";
+
+            // Determine Windows version
+            if (info.MajorVersion == 10 && info.BuildNumber >= 22000)
+            {
+                baseName = "Windows 11";
+            }
+            else if (info.MajorVersion == 10)
+            {
+                baseName = "Windows 10";
+            }
+            else if (info.MajorVersion == 6)
+            {
+                switch (info.MinorVersion)
+                {
+                    case 3: baseName = "Windows 8.1"; break;
+                    case 2: baseName = "Windows 8"; break;
+                    case 1: baseName = "Windows 7"; break;
+                    case 0: baseName = "Windows Vista"; break;
+                }
+            }
+            else if (info.MajorVersion == 5 && info.MinorVersion == 1)
+            {
+                baseName = "Windows XP";
+            }
+
+            // Add version/build info
+            var parts = new List<string> { baseName };
+
+            if (!string.IsNullOrEmpty(info.DisplayVersion))
+            {
+                parts.Add(info.DisplayVersion);
+            }
+            else if (!string.IsNullOrEmpty(info.ReleaseId) && info.ReleaseId != "2009")
+            {
+                parts.Add($"Version {info.ReleaseId}");
+            }
+
+            // Add edition
+            if (!string.IsNullOrEmpty(info.EditionID))
+            {
+                var edition = info.EditionID;
+                if (edition.Equals("Core", StringComparison.OrdinalIgnoreCase))
+                    edition = "Home";
+                else if (edition.Equals("Professional", StringComparison.OrdinalIgnoreCase))
+                    edition = "Pro";
+
+                parts.Add(edition);
+            }
+
+            // Add LTSC marker
+            if (info.IsLTSC)
+            {
+                parts.Add("LTSC");
+            }
+
+            // Add Insider marker
+            if (info.IsInsiderBuild)
+            {
+                parts.Add("Insider Preview");
+            }
+
+            // Add build number
+            parts.Add($"(Build {info.BuildNumber}.{info.UBR})");
+
+            return string.Join(" ", parts);
+        }
+
+        private static string GetServerFriendlyName(WindowsVersionInfo info)
+        {
+            string baseName = "Windows Server";
+
+            // Determine Server version
+            if (info.MajorVersion == 10)
+            {
+                if (info.BuildNumber >= 20348)
+                    baseName = "Windows Server 2022";
+                else if (info.BuildNumber >= 17763)
+                    baseName = "Windows Server 2019";
+                else if (info.BuildNumber >= 14393)
+                    baseName = "Windows Server 2016";
+            }
+            else if (info.MajorVersion == 6)
+            {
+                switch (info.MinorVersion)
+                {
+                    case 3: baseName = "Windows Server 2012 R2"; break;
+                    case 2: baseName = "Windows Server 2012"; break;
+                    case 1: baseName = "Windows Server 2008 R2"; break;
+                    case 0: baseName = "Windows Server 2008"; break;
+                }
+            }
+            else if (info.MajorVersion == 5 && info.MinorVersion == 2)
+            {
+                baseName = "Windows Server 2003";
+            }
+
+            var parts = new List<string> { baseName };
+
+            // Add edition for Server
+            if (!string.IsNullOrEmpty(info.EditionID))
+            {
+                var edition = info.EditionID;
+                if (!edition.Equals("ServerStandard", StringComparison.OrdinalIgnoreCase) &&
+                    !edition.Equals("ServerDatacenter", StringComparison.OrdinalIgnoreCase))
+                {
+                    parts.Add(edition);
+                }
+                else
+                {
+                    // Simplify common editions
+                    if (edition.Equals("ServerStandard", StringComparison.OrdinalIgnoreCase))
+                        parts.Add("Standard");
+                    else if (edition.Equals("ServerDatacenter", StringComparison.OrdinalIgnoreCase))
+                        parts.Add("Datacenter");
+                }
+            }
+
+            // Add LTSC marker for Server
+            if (info.IsLTSC)
+            {
+                parts.Add("LTSC");
+            }
+
+            // Add build number
+            parts.Add($"(Build {info.BuildNumber}.{info.UBR})");
+
+            return string.Join(" ", parts);
+        }
+    }
+
+    /// <summary>
+    /// Contains detailed information about the Windows version.
+    /// </summary>
+    public class WindowsVersionInfo
+    {
+        public int MajorVersion { get; set; }
+        public int MinorVersion { get; set; }
+        public int BuildNumber { get; set; }
+        public int UBR { get; set; }
+        public string ProductName { get; set; }
+        public string EditionID { get; set; }
+        public string CompositionEditionID { get; set; }
+        public string DisplayVersion { get; set; }
+        public string ReleaseId { get; set; }
+        public string CurrentBuild { get; set; }
+        public string FriendlyName { get; set; }
+        public string FullVersion { get; set; }
+        public bool IsServer { get; set; }
+        public bool IsLTSC { get; set; }
+        public bool IsInsiderBuild { get; set; }
+
+        public override string ToString()
+        {
+            return FriendlyName;
         }
     }
 }

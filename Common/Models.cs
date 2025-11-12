@@ -62,8 +62,8 @@ namespace PatronMonitoringAgent.Common
     {
         public string Name { get; set; }
         public double UsagePercent { get; set; }
-        public string Free { get; set; }
-        public string Size { get; set; }
+        public long Free { get; set; }
+        public long Size { get; set; }
     }
 
     public class SystemLogEntry

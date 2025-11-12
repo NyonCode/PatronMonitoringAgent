@@ -7,15 +7,48 @@
 		<Icon Id="AppIcon" SourceFile="$(var.PatronMonitoringAgent.Tray.TargetDir)icon.ico" />
 		<Property Id="ARPPRODUCTICON" Value="AppIcon" />
 
-		<Property Id="ARPCONTACT" Value="info@nyoncode.cz" />
-		<Property Id="ARPURLINFOABOUT" Value="https://nyoncode.cz" />
+		<Property Id="ARPCONTACT" Value="info@patronmonitoring.cz" />
+		<Property Id="ARPURLINFOABOUT" Value="https://patronmonitoring.cz" />
+
+		<Property Id="ARPNOMODIFY" Value="1" />
+		<Property Id="ARPNOREMOVE" Value="0" />
+
+
+		<Property Id="PRIVILEGED">
+			<RegistrySearch
+				Id="CheckPrivileged"
+				Root="HKLM"
+				Key="SOFTWARE\Microsoft\Windows\CurrentVersion"
+				Name="ProgramFilesDir"
+				Type="raw" />
+		</Property>
 
 		<Media Id="1" Cabinet="media1.cab" EmbedCab="yes" />
-		
+
 		<Feature Id="Main">
 			<ComponentGroupRef Id="CommonComponents" />
 			<ComponentGroupRef Id="ServiceComponents" />
 			<ComponentGroupRef Id="TrayComponents" />
 		</Feature>
+
+
+		<CustomAction Id="CA_CheckAdminOnUninstall"
+			Error="Administrator privileges are required to uninstall the Patron Monitoring Agent application. Run the uninstall as an administrator or ask your system administrator for assistance." />
+
+		<InstallExecuteSequence>
+			<!-- Kontrola při odinstalaci (Execute sequence - server-side) -->
+			<Custom Action="CA_CheckAdminOnUninstall" Before="RemoveFiles">
+				REMOVE="ALL" AND NOT Privileged
+			</Custom>
+		</InstallExecuteSequence>
+
+		<InstallUISequence>
+			<!-- Kontrola v UI módu (UI sequence - client-side) -->
+			<Custom Action="CA_CheckAdminOnUninstall" Before="ExecuteAction">
+				REMOVE="ALL" AND NOT Privileged
+			</Custom>
+		</InstallUISequence>
+
+
   </Package>
 </Wix>

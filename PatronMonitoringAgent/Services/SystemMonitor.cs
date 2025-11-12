@@ -30,7 +30,7 @@ namespace PatronMonitoringAgent
         {
             return new SystemInfo
             {
-                OS = WindowsVersionTranslator.GetFriendlyOSName(),
+                OS = WindowsVersionTranslator.GetFriendlyName(),
                 CPU = GetCpuName(),
                 RAM = $"{(GetTotalMemory() / (1024 * 1024 * 1024))}GB",
                 GPU = GetGpuName(),
@@ -301,8 +301,8 @@ namespace PatronMonitoringAgent
                     list.Add(new DiskUsage
                     {
                         Name = d.Name,
-                        Size = $"{d.TotalSize / (1024 * 1024 * 1024)}GB",
-                        Free = $"{d.TotalFreeSpace / (1024 * 1024 * 1024)}GB",
+                        Size = d.TotalSize,
+                        Free = d.TotalFreeSpace,
                         UsagePercent = usagePercent
                     });
                 }

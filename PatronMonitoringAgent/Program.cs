@@ -50,6 +50,9 @@ namespace PatronMonitoringAgent
             services.AddSingleton<IRemoteCommandHandler, RemoteCommandHandler>();
             services.AddSingleton<IUpdateService, UpdateService>();
 
+            // Watchdog service 
+            services.AddSingleton<IWatchdogService, WatchdogService>();
+
             // Pipe server pro komunikaci s tray aplikací
             services.AddSingleton<SessionPipeClient>();
             services.AddSingleton<SessionService>();
@@ -62,3 +65,5 @@ namespace PatronMonitoringAgent
 
     }
 }
+
+
