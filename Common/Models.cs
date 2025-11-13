@@ -14,9 +14,17 @@ namespace PatronMonitoringAgent.Common
 
     public class RemoteCommand
     {
+        public int? Id { get; set; }
         public string Type { get; set; }
         public string Command { get; set; }
         public string Url { get; set; }
+    }
+
+    public class CommandResult
+    {
+        public int CommandId { get; set; }
+        public string Status { get; set; }
+        public string Result { get; set; }
     }
 
     public class MappedDrive

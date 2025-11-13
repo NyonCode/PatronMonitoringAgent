@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using PatronMonitoringAgent.Common;
 using Newtonsoft.Json;
 using Polly;
+using PatronMonitoringAgent.Support;
 
 namespace PatronMonitoringAgent
 {
@@ -57,6 +58,7 @@ namespace PatronMonitoringAgent
             var json = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
             {
+                var cleanJson = LogSerialize.RemoveFullHtmlDocument(json);
                 _logger.Error($"API POST {endpoint} failed: {json}");
                 return new ApiResponse { Status = "error" };
             }

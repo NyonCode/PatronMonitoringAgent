@@ -33,9 +33,9 @@ namespace PatronMonitoringAgent
 
         public void Stop()
         {
-            _cts.Cancel();
+            //_cts.Cancel();
             _mainLoop.Wait();
-            _watchdog.Stop();
+            //_watchdog.Stop();
         }
 
         private async Task MainLoop(CancellationToken ct)

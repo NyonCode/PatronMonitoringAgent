@@ -1,5 +1,5 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-	<Package Id="PTAv1.1.1.11" Name="Patron Monitoring Agent" Manufacturer="NyonCode" Version="1.1.1.11" Language="1033" UpgradeStrategy="majorUpgrade" Scope="perMachine" UpgradeCode="8E19EAFC-E56B-44AF-8445-24CD1FD9F8C0" Compressed="yes" InstallerVersion="500"> 
+	<Package Id="PTAv1.1.1.11" Name="Patron Monitoring Agent" Manufacturer="NyonCode" Version="1.1.1.12" Language="1033" UpgradeStrategy="majorUpgrade" Scope="perMachine" UpgradeCode="8E19EAFC-E56B-44AF-8445-24CD1FD9F8C0" Compressed="yes" InstallerVersion="500"> 
 		<MajorUpgrade DowngradeErrorMessage="!(loc.DowngradeError)" AllowSameVersionUpgrades="yes" />
 
 
@@ -10,10 +10,13 @@
 		<Property Id="ARPCONTACT" Value="info@patronmonitoring.cz" />
 		<Property Id="ARPURLINFOABOUT" Value="https://patronmonitoring.cz" />
 
+		<!-- Zakázat tlačítko "Změnit" v Ovládacích panelech -->
 		<Property Id="ARPNOMODIFY" Value="1" />
 		<Property Id="ARPNOREMOVE" Value="0" />
 
 
+		<!-- Kontrola administrátorských práv -->
+		<!--
 		<Property Id="PRIVILEGED">
 			<RegistrySearch
 				Id="CheckPrivileged"
@@ -22,7 +25,8 @@
 				Name="ProgramFilesDir"
 				Type="raw" />
 		</Property>
-
+		-->
+		
 		<Media Id="1" Cabinet="media1.cab" EmbedCab="yes" />
 
 		<Feature Id="Main">
@@ -35,20 +39,21 @@
 		<CustomAction Id="CA_CheckAdminOnUninstall"
 			Error="Administrator privileges are required to uninstall the Patron Monitoring Agent application. Run the uninstall as an administrator or ask your system administrator for assistance." />
 
+		<!-- Kontrola administrátorských práv při odinstalaci -->
+		
+		<!-- Kontrola při odinstalaci (Execute sequence - server-side) -->
+		<!--
 		<InstallExecuteSequence>
-			<!-- Kontrola při odinstalaci (Execute sequence - server-side) -->
-			<Custom Action="CA_CheckAdminOnUninstall" Before="RemoveFiles">
-				REMOVE="ALL" AND NOT Privileged
-			</Custom>
+			<Custom Action="CA_CheckAdminOnUninstall" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT Privileged' />
 		</InstallExecuteSequence>
+		-->
 
+		<!-- Kontrola v UI módu (UI sequence - client-side) -->
+		<!--
 		<InstallUISequence>
-			<!-- Kontrola v UI módu (UI sequence - client-side) -->
-			<Custom Action="CA_CheckAdminOnUninstall" Before="ExecuteAction">
-				REMOVE="ALL" AND NOT Privileged
-			</Custom>
+			<Custom Action="CA_CheckAdminOnUninstall" Before="ExecuteAction" Condition='REMOVE="ALL" AND NOT Privileged' />
 		</InstallUISequence>
-
+		-->		
 
   </Package>
 </Wix>

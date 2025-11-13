@@ -47,7 +47,12 @@ namespace PatronMonitoringAgent
             services.AddSingleton<IDriveMonitor, DriveMonitor>();
             services.AddSingleton<ISystemMonitor, SystemMonitor>();
             services.AddSingleton<ISessionProvider, SessionMonitor>();
-            services.AddSingleton<IRemoteCommandHandler, RemoteCommandHandler>();
+            services.AddSingleton<IRemoteCommandHandler>(provider =>
+                new RemoteCommandHandler(
+                    provider.GetRequiredService<ILoggerService>(),
+                    provider.GetRequiredService<IUpdateService>()
+                )
+            ); 
             services.AddSingleton<IUpdateService, UpdateService>();
 
             // Watchdog service 
