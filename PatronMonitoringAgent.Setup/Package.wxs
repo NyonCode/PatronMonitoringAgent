@@ -1,5 +1,5 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-	<Package Id="PTAv1.1.1.11" Name="Patron Monitoring Agent" Manufacturer="NyonCode" Version="1.1.1.12" Language="1033" UpgradeStrategy="majorUpgrade" Scope="perMachine" UpgradeCode="8E19EAFC-E56B-44AF-8445-24CD1FD9F8C0" Compressed="yes" InstallerVersion="500"> 
+	<Package Id="PTAv1.1.1.11" Name="Patron Monitoring Agent" Manufacturer="NyonCode" Version="1.1.1.14" Language="1033" UpgradeStrategy="majorUpgrade" Scope="perMachine" UpgradeCode="8E19EAFC-E56B-44AF-8445-24CD1FD9F8C0" Compressed="yes" InstallerVersion="500"> 
 		<MajorUpgrade DowngradeErrorMessage="!(loc.DowngradeError)" AllowSameVersionUpgrades="yes" />
 
 
@@ -11,9 +11,10 @@
 		<Property Id="ARPURLINFOABOUT" Value="https://patronmonitoring.cz" />
 
 		<!-- Zakázat tlačítko "Změnit" v Ovládacích panelech -->
+		<!--
 		<Property Id="ARPNOMODIFY" Value="1" />
 		<Property Id="ARPNOREMOVE" Value="0" />
-
+		-->
 
 		<!-- Kontrola administrátorských práv -->
 		<!--
@@ -36,8 +37,10 @@
 		</Feature>
 
 
+		<!--
 		<CustomAction Id="CA_CheckAdminOnUninstall"
 			Error="Administrator privileges are required to uninstall the Patron Monitoring Agent application. Run the uninstall as an administrator or ask your system administrator for assistance." />
+		-->
 
 		<!-- Kontrola administrátorských práv při odinstalaci -->
 		

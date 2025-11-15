@@ -28,6 +28,7 @@ namespace PatronMonitoringAgent
             };
 
             _client = new HttpClient { BaseAddress = new Uri("https://patronmonitoring.cz/") };
+            //_client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:8000/") };
 
             _retryPolicy = Policy
                 .HandleResult<HttpResponseMessage>(r =>
@@ -58,8 +59,11 @@ namespace PatronMonitoringAgent
             var json = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
             {
-                var cleanJson = LogSerialize.RemoveFullHtmlDocument(json);
-                _logger.Error($"API POST {endpoint} failed: {json}");
+                if (json.TrimStart().StartsWith("<"))
+                {
+                    _logger.Error($"API POST {endpoint} returned HTML");
+                }
+
                 return new ApiResponse { Status = "error" };
             }
             return !string.IsNullOrWhiteSpace(json)
@@ -72,9 +76,14 @@ namespace PatronMonitoringAgent
             SetAuthHeader();
             var response = await _retryPolicy.ExecuteAsync(() => _client.GetAsync(endpoint, ct));
             var json = await response.Content.ReadAsStringAsync();
+
             if (!response.IsSuccessStatusCode)
             {
-                _logger.Error($"API GET {endpoint} failed: {json}");
+                if (json.TrimStart().StartsWith("<"))
+                {
+                    _logger.Error($"API POST {endpoint} returned HTML");
+                }
+
                 return new ApiResponse { Status = "error" };
             }
             return !string.IsNullOrWhiteSpace(json)

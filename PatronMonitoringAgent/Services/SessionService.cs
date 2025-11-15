@@ -28,18 +28,18 @@ namespace PatronMonitoringAgent.Services
                 if (_cachedSessionInfo != null &&
                     DateTime.UtcNow - _lastSuccessfulRead < _cacheTimeout)
                 {
-                    _logger.Debug("SessionService: Using cached session info");
+                    //_logger.Debug("SessionService: Using cached session info");
                     return _cachedSessionInfo;
                 }
 
-                _logger.Debug("SessionService: Requesting fresh session info from tray");
+                //_logger.Debug("SessionService: Requesting fresh session info from tray");
 
                 // Pokusíme se získat info z tray aplikace
                 var session = await _pipeClient.RequestSessionInfoAsync(cancellationToken);
 
                 if (session != null && !string.IsNullOrEmpty(session.User) && session.User != "SYSTEM")
                 {
-                    _logger.Info($"SessionService: Received session info for user: {session.User}");
+                    //_logger.Info($"SessionService: Received session info for user: {session.User}");
                     _cachedSessionInfo = session;
                     _lastSuccessfulRead = DateTime.UtcNow;
                     return session;

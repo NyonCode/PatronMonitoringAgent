@@ -33,9 +33,9 @@ namespace PatronMonitoringAgent
 
         public void Stop()
         {
-            //_cts.Cancel();
+            _cts.Cancel();
             _mainLoop.Wait();
-            //_watchdog.Stop();
+            _watchdog.Stop();
         }
 
         private async Task MainLoop(CancellationToken ct)
@@ -98,7 +98,7 @@ namespace PatronMonitoringAgent
                         system_info = systemMonitor.GetSystemInfo(),
                         system_monitor = systemMonitor.GetCurrentUsage(),
                         network_info = systemMonitor.GetNetworkInfo(),
-                        session = sessionService.GetSessionInfoAsync().Result,
+                        session_info = sessionService.GetSessionInfoAsync().Result,
                     };
 
                     Console.WriteLine("Send heartbeat info");
