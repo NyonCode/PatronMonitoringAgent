@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using PatronMonitoringAgent.Services;
 using LibreHardwareMonitor.Hardware;
+using PatronMonitoringAgent.Common.Enums;
+using System.Diagnostics;
 
 namespace PatronMonitoringAgent
 {
@@ -33,9 +35,9 @@ namespace PatronMonitoringAgent
 
         public void Stop()
         {
-            _cts.Cancel();
+            //_cts.Cancel();
             _mainLoop.Wait();
-            _watchdog.Stop();
+            //_watchdog.Stop();
         }
 
         private async Task MainLoop(CancellationToken ct)
@@ -65,11 +67,11 @@ namespace PatronMonitoringAgent
 
             var regResponse = await laravelApiClient.RegisterAsync(registrationData, ct);
 
-            if (regResponse.Status != "ok")
-            {
-                logger.Error("Failed to register client.");
-                return;
-            }
+            //if (regResponse.Status != ResponseStatus.Success.ToApiString())
+            //{
+            //    logger.Error("Failed to register client.");
+            //    return;
+            //}
 
             config.SaveToken(regResponse.Token);
             config.SaveInterval(regResponse.Interval ?? 60);
@@ -93,7 +95,7 @@ namespace PatronMonitoringAgent
 
                     var heartbeatData = new
                     {
-                        status = "online",
+                        status = AgentStatus.Online.ToApiString(),
                         drives = driveMonitor.GetMappedDrives(),
                         system_info = systemMonitor.GetSystemInfo(),
                         system_monitor = systemMonitor.GetCurrentUsage(),
@@ -103,6 +105,12 @@ namespace PatronMonitoringAgent
 
                     Console.WriteLine("Send heartbeat info");
                     var hbResponse = await laravelApiClient.SendHeartbeatAsync(config.GetUUID(), heartbeatData, ct);
+
+                    if (hbResponse.Interval != config.GetInterval())
+                    {
+                        config.SaveInterval(hbResponse.Interval ?? 60);
+                        logger.Info($"Heartbeat interval updated to {config.GetInterval()} seconds.");
+                    }
 
                     if (hbResponse.RemoteCommands != null)
                         await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);
@@ -160,7 +168,7 @@ namespace PatronMonitoringAgent
             var config = provider.GetRequiredService<IConfigurationProvider>();
             var laravelApiClient = provider.GetRequiredService<LaravelApiClient>();
 
-            await laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = "shutdown" });
+            await laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = AgentStatus.Shutdown.ToApiString() });
         }
     }
 }

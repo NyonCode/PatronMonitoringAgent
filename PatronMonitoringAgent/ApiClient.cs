@@ -7,6 +7,7 @@ using PatronMonitoringAgent.Common;
 using Newtonsoft.Json;
 using Polly;
 using PatronMonitoringAgent.Support;
+using PatronMonitoringAgent.Common.Enums;
 
 namespace PatronMonitoringAgent
 {
@@ -64,7 +65,7 @@ namespace PatronMonitoringAgent
                     _logger.Error($"API POST {endpoint} returned HTML");
                 }
 
-                return new ApiResponse { Status = "error" };
+                return new ApiResponse { Status = ResponseStatus.Error.ToApiString() };
             }
             return !string.IsNullOrWhiteSpace(json)
                 ? JsonConvert.DeserializeObject<ApiResponse>(json)
@@ -84,7 +85,7 @@ namespace PatronMonitoringAgent
                     _logger.Error($"API POST {endpoint} returned HTML");
                 }
 
-                return new ApiResponse { Status = "error" };
+                return new ApiResponse { Status = ResponseStatus.Error.ToApiString() };
             }
             return !string.IsNullOrWhiteSpace(json)
                 ? JsonConvert.DeserializeObject<ApiResponse>(json)

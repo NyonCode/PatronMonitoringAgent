@@ -68,7 +68,7 @@ namespace PatronMonitoringAgent.Tray
                 Visible = true
             };
 
-            _notifyIcon.DoubleClick += (s, e) => ShowStatus();
+            //_notifyIcon.DoubleClick += (s, e) => ShowStatus();
 
             // Periodický heartbeat pro watchdog
             _heartbeatTimer = new Timer
@@ -105,14 +105,37 @@ namespace PatronMonitoringAgent.Tray
             ISessionProvider sessionMonitor = _provider.GetRequiredService<ISessionProvider>();
             var session = sessionMonitor.GetCurrentSession();
 
-            string info = $"Uživatel: {session.User}\n" +
-                          $"Začátek relace: {session.SessionStart}\n" +
-                          $"Stav: {(IsAdministrator() ? "Správce" : "Uživatel")}\n" +
-                          $"Verze: {Application.ProductVersion}\n" +
-                          $"Stav služby: {(new ServiceController("PatronMonitoringAgent").Status == ServiceControllerStatus.Running ? "Běží" : "Zastavena")}\n" +
-                          $"Připojené disky: {string.Join(", ", session.MappedDrives.Select(d => d.Letter))} \n";
+            // Formátování síťových disků - zobrazíme písmeno a cestu
+            string mappedDrivesInfo = "Žádné";
+            if (session.MappedDrives != null && session.MappedDrives.Any())
+            {
+                mappedDrivesInfo = string.Join("\n",
+                    session.MappedDrives.Select(d => $"  {d.Letter}: → {d.Path}"));
+            }
+
+            string info = $"User: {session.User}\n" +
+                          $"Relation start: {session.SessionStart:dd.MM.yyyy HH:mm:ss}\n" +
+                          $"Status: {(IsAdministrator() ? "Správce" : "Uživatel")}\n" +
+                          $"Version: {Application.ProductVersion}\n" +
+                          $"Service status: {GetServiceStatus()}\n" +
+                          $"Connected network drives:\n{mappedDrivesInfo}";
 
             MessageBox.Show(info, "Informace o relaci", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private string GetServiceStatus()
+        {
+            try
+            {
+                using (var sc = new ServiceController("PatronMonitoringAgent"))
+                {
+                    return sc.Status == ServiceControllerStatus.Running ? "Running" : $"Stoped ({sc.Status})";
+                }
+            }
+            catch (Exception ex)
+            {
+                return $"Cannot be determined ({ex.Message})";
+            }
         }
 
         private void RestartAgent()
@@ -130,7 +153,7 @@ namespace PatronMonitoringAgent.Tray
                     sc.Start();
                     sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
                 }
-                MessageBox.Show("Agent byl restartován.", "PAtron Monitorin Agent", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Agent byl restartován.", "Patron Monitoring Agent", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -195,15 +218,12 @@ namespace PatronMonitoringAgent.Tray
 
         private Icon AdminIconResovler()
         {
-            if (! IsAdministrator())
-            {
-                return GetIcon();
-                
-            }
+            //if (IsAdministrator())
+            //{
+            //    return FallbackIcon;
+            //}
 
-            return FallbackIcon;
-
+            return GetIcon();
         }
-
     }
 }
