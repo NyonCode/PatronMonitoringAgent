@@ -83,9 +83,9 @@ namespace PatronMonitoringAgent
                 try
                 {
                     // Report watchdog heartbeat
-                    if (_watchdog != null)
+                    if (_watchdog != null && _watchdog is WatchdogService watchdog)
                     {
-                        (_watchdog as WatchdogService)?.ReportAgentAlive();
+                        watchdog.ReportAgentAlive();
                     }
 
                     if (laravelApiClient is ILaravelApiClient laravelCheck && !await laravelCheck.IsApiAvailableAsync(ct))
@@ -103,6 +103,9 @@ namespace PatronMonitoringAgent
 
                     Console.WriteLine("Send heartbeat info");
                     var hbResponse = await laravelApiClient.SendHeartbeatAsync(config.GetUUID(), heartbeatData, ct);
+
+                    if (hbResponse.Interval != config.GetInterval())
+                        config.SaveInterval(hbResponse.Interval.Value);
 
                     if (hbResponse.RemoteCommands != null)
                         await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);

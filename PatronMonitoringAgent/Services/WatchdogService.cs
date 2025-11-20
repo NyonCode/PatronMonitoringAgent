@@ -18,7 +18,6 @@ namespace PatronMonitoringAgent.Services
     {
         private readonly ILoggerService _logger;
         private readonly string _agentHeartbeatFile = "watchdog_heartbeat.txt";
-        private readonly string _trayHeartbeatFile = "tray_heartbeat.txt";
         private readonly TimeSpan _maxSilence = TimeSpan.FromMinutes(5);
         private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(30);
         private CancellationTokenSource _cts;

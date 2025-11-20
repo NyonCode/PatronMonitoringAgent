@@ -21,6 +21,7 @@ namespace PatronMonitoringAgent.Tray
 
             bool isAdmin = IsAdministrator();
             string appName = isAdmin ? "PatronMontiringAgent_Admin" : "PatronMontiringAgent_User";
+            //string appName = "PatronMontiringAgent_TrayApp_Mutex";
 
             _mutex = new Mutex(true, appName, out bool createdNew);
 

@@ -64,7 +64,7 @@ namespace PatronMonitoringAgent.Services
                     }
                 }
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
                 _logger.Error("Failed to retrieve user logon time.", ex);
             }
@@ -79,45 +79,136 @@ namespace PatronMonitoringAgent.Services
 
             try
             {
-                foreach (var drive in Environment.GetLogicalDrives())
+                // PRIMÁRNÍ metoda: Přímý dotaz na Win32_NetworkConnection pro aktuálního uživatele
+                // Toto vrací pouze síťové disky namapované pro tento user context
+                using (var searcher = new ManagementObjectSearcher(
+                    "SELECT LocalName, RemotePath, Status FROM Win32_NetworkConnection"))
                 {
-                    var driveInfo = new System.IO.DriveInfo(drive);
-
-                    if (driveInfo.DriveType == System.IO.DriveType.Network && IsDriveAccessible(driveInfo))
+                    foreach (ManagementObject share in searcher.Get())
                     {
-                        result.Add(new MappedDrive
+                        try
                         {
-                            Letter = drive.Replace("\\", ""),
-                            Path = driveInfo.Name
-                        });
-                    }
-                    else
-                    {
-                        _logger.Warning($"Network drive {drive} is not a network drive or is not accessible.");
-                    }
+                            string localName = share["LocalName"]?.ToString();
+                            string remotePath = share["RemotePath"]?.ToString();
+                            string status = share["Status"]?.ToString();
 
+                            if (!string.IsNullOrEmpty(localName) && !string.IsNullOrEmpty(remotePath))
+                            {
+                                // Přidáme pouze disky, které jsou v OK stavu nebo bez uvedeného stavu
+                                if (string.IsNullOrEmpty(status) || status.Equals("OK", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    result.Add(new MappedDrive
+                                    {
+                                        Letter = localName,
+                                        Path = remotePath
+                                    });
+
+                                    _logger.Debug($"Found network drive: {localName} -> {remotePath}");
+                                }
+                                else
+                                {
+                                    _logger.Debug($"Skipping drive {localName} (status: {status})");
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Debug($"Error processing network connection: {ex.Message}");
+                        }
+                    }
                 }
+
+                // SEKUNDÁRNÍ metoda: Fallback přes Environment.GetLogicalDrives()
+                // Použije se, pokud WMI selže nebo nevrátí žádné výsledky
+                if (result.Count == 0)
+                {
+                    _logger.Debug("WMI returned no drives, using fallback method");
+                    result = GetNetworkDrivesViaEnvironment();
+                }
+
+                _logger.Info($"Found {result.Count} network drive(s) for user {Environment.UserName}");
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-               _logger.Error("Failed to retrieve network drives for current user.", ex);
+                _logger.Error("Failed to retrieve network drives for current user.", ex);
+
+                // Fallback v případě totální chyby
+                try
+                {
+                    result = GetNetworkDrivesViaEnvironment();
+                }
+                catch (Exception fallbackEx)
+                {
+                    _logger.Error("Fallback method also failed.", fallbackEx);
+                }
             }
 
             return result;
-
         }
 
-        private bool IsDriveAccessible(System.IO.DriveInfo driveInfo)
+        /// <summary>
+        /// Fallback metoda pro získání síťových disků pomocí Environment.GetLogicalDrives()
+        /// </summary>
+        private List<MappedDrive> GetNetworkDrivesViaEnvironment()
+        {
+            var result = new List<MappedDrive>();
+
+            foreach (var drive in Environment.GetLogicalDrives())
+            {
+                try
+                {
+                    var driveInfo = new System.IO.DriveInfo(drive);
+
+                    if (driveInfo.DriveType == System.IO.DriveType.Network)
+                    {
+                        string uncPath = GetUNCPath(drive);
+
+                        result.Add(new MappedDrive
+                        {
+                            Letter = drive.TrimEnd('\\'),
+                            Path = !string.IsNullOrEmpty(uncPath) ? uncPath : driveInfo.Name
+                        });
+
+                        _logger.Debug($"Detected network drive (fallback): {drive} -> {uncPath ?? driveInfo.Name}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"Error processing drive {drive} in fallback: {ex.Message}");
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Získá UNC cestu pro síťový disk pomocí WMI
+        /// </summary>
+        private string GetUNCPath(string driveLetter)
         {
             try
             {
-                return System.IO.Directory.Exists(driveInfo.RootDirectory.FullName);
+                driveLetter = driveLetter.TrimEnd('\\').Replace(":", "");
+
+                using (var searcher = new ManagementObjectSearcher(
+                    $"SELECT RemotePath FROM Win32_NetworkConnection WHERE LocalName = '{driveLetter}:'"))
+                {
+                    foreach (ManagementObject share in searcher.Get())
+                    {
+                        string remotePath = share["RemotePath"]?.ToString();
+                        if (!string.IsNullOrEmpty(remotePath))
+                        {
+                            return remotePath;
+                        }
+                    }
+                }
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                _logger.Error($"Error checking accessibility for drive {driveInfo.Name}", ex);
-                return false;
+                _logger.Debug($"Could not retrieve UNC path for {driveLetter}: {ex.Message}");
             }
+
+            return null;
         }
 
         private List<string> GetAccessiblePaths()
