@@ -25,10 +25,15 @@ namespace PatronMonitoringAgent
 
         public void StartAsync()
         {
+            logger.Info("Starting Patron Monitoring Agent...");
+
             _watchdog = new WatchdogService(logger);
+
+            logger.Info("Starting Watchdog service...");
             _watchdog.Start();
 
-            _mainLoop = Task.Run(() => MainLoop(_cts.Token));
+
+            _mainLoop = Task.Run(async () => await MainLoop(_cts.Token));
         }
 
         public void Stop()
@@ -40,13 +45,26 @@ namespace PatronMonitoringAgent
 
         private async Task MainLoop(CancellationToken ct)
         {
+            logger.Info("Starting main loop...");
+
             IConfigurationProvider config = provider.GetRequiredService<IConfigurationProvider>();
+            logger.Info("Configuration provider loaded.");
+
+
             IRemoteCommandHandler remoteCmd = provider.GetRequiredService<IRemoteCommandHandler>();
-            IUpdateService update = provider.GetRequiredService<IUpdateService>();
+            //IUpdateService update = provider.GetRequiredService<IUpdateService>();
+            
             ISystemMonitor systemMonitor = provider.GetRequiredService<ISystemMonitor>();
+            logger.Info("System monitor loaded.");
+
             IDriveMonitor driveMonitor = provider.GetRequiredService<IDriveMonitor>();
+            logger.Info("Drive monitor loaded.");
+
             ILaravelApiClient laravelApiClient = provider.GetRequiredService<ILaravelApiClient>();
+            logger.Info("Laravel API client loaded.");
+
             SessionService sessionService = provider.GetRequiredService<SessionService>();
+            logger.Info("Session service loaded.");
 
             logger.Info("Patron Monitoring Agent service starting...");
 
@@ -110,8 +128,8 @@ namespace PatronMonitoringAgent
                     if (hbResponse.RemoteCommands != null)
                         await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);
 
-                    if (!string.IsNullOrEmpty(hbResponse.UpdateUrl))
-                        await update.DownloadAndInstallAsync(hbResponse.UpdateUrl);
+                    //if (!string.IsNullOrEmpty(hbResponse.UpdateUrl))
+                    //    await update.DownloadAndInstallAsync(hbResponse.UpdateUrl);
 
                     var logs = SerilogLoggerService.CollectLogs();
                     var syslogs = systemMonitor.GetSystemLogs();

@@ -9,7 +9,6 @@ namespace PatronMonitoringAgent
 {
     internal static class Program
     {
-
         /// <summary>
         /// Hlavní vstupní bod aplikace.
         /// </summary>
@@ -20,10 +19,17 @@ namespace PatronMonitoringAgent
             if (Environment.UserInteractive)
             {
                 // Konzolová verze pro debug
+                Console.WriteLine("===========================================");
+                Console.WriteLine("  Patron Monitoring Agent - Console Mode");
+                Console.WriteLine("===========================================");
+                Console.WriteLine();
+
                 AgentRunner runner = serviceProvider.GetRequiredService<AgentRunner>();
                 runner.StartAsync();
+
                 Console.WriteLine("Running... Press Enter to exit.");
                 Console.ReadLine();
+
                 runner.Stop();
             }
             else
@@ -36,39 +42,57 @@ namespace PatronMonitoringAgent
         {
             ServiceCollection services = new ServiceCollection();
 
-            // Registrace provideru konfigurace (čte z registru)
+            // === LOGGING ===
+            // Logger jako první - ostatní služby ho potřebují
+            services.AddSingleton<ILoggerService, SerilogLoggerService>();
+
+            // === CONFIGURATION ===
             services.AddSingleton<IConfigurationProvider, RegistryConfigurationProvider>();
             services.AddSingleton<IConfigurationService, ConfigurationService>();
 
-            // Registrace dalších služeb
-            services.AddSingleton<ILoggerService, SerilogLoggerService>();
+            // === API CLIENTS ===
             services.AddSingleton<IApiClient, LaravelApiClient>();
             services.AddSingleton<ILaravelApiClient, LaravelApiClient>();
+            // Registrujeme také konkrétní typ pro použití v AgentRunner.OnShutdown
+            services.AddSingleton<LaravelApiClient>();
+
+            // === MONITORS ===
             services.AddSingleton<IDriveMonitor, DriveMonitor>();
             services.AddSingleton<ISystemMonitor, SystemMonitor>();
             services.AddSingleton<ISessionProvider, SessionMonitor>();
+
+            // === COMMAND HANDLERS ===
+            services.AddSingleton<IUpdateService, UpdateService>();
             services.AddSingleton<IRemoteCommandHandler>(provider =>
                 new RemoteCommandHandler(
                     provider.GetRequiredService<ILoggerService>(),
                     provider.GetRequiredService<IUpdateService>()
                 )
-            ); 
-            services.AddSingleton<IUpdateService, UpdateService>();
+            );
 
-            // Watchdog service 
-            services.AddSingleton<IWatchdogService, WatchdogService>();
+            // === WATCHDOG ===
+            services.AddSingleton<IWatchdogService>(provider =>
+                new WatchdogService(provider.GetRequiredService<ILoggerService>())
+            );
 
-            // Pipe server pro komunikaci s tray aplikací
-            services.AddSingleton<SessionPipeClient>();
-            services.AddSingleton<SessionService>();
+            // === PIPE COMMUNICATION ===
+            // Pipe client pro komunikaci s tray aplikací
+            services.AddSingleton<SessionPipeClient>(provider =>
+                new SessionPipeClient(provider.GetRequiredService<ILoggerService>())
+            );
 
-            // Registrace AgentRunner
+            // Session service pro získávání session info s cachingem
+            services.AddSingleton<SessionService>(provider =>
+                new SessionService(
+                    provider.GetRequiredService<SessionPipeClient>(),
+                    provider.GetRequiredService<ILoggerService>()
+                )
+            );
+
+            // === AGENT RUNNER ===
             services.AddSingleton<AgentRunner>();
 
             return services.BuildServiceProvider();
         }
-
     }
 }
-
-

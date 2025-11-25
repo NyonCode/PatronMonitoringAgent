@@ -13,40 +13,96 @@ namespace PatronMonitoringAgent.Tray
     {
         private static Mutex _mutex = null;
 
-
         [STAThread]
         static void Main()
         {
+            // Kontrola že neběží jako SYSTEM (služba)
+            if (IsRunningAsSystem())
+            {
+                // Tray by nikdy neměl běžet jako SYSTEM
+                return;
+            }
+
             IServiceProvider provider = ConfigureServices();
 
             bool isAdmin = IsAdministrator();
-            string appName = isAdmin ? "PatronMontiringAgent_Admin" : "PatronMontiringAgent_User";
-            //string appName = "PatronMontiringAgent_TrayApp_Mutex";
+            string appName = isAdmin ? "PatronMonitoringAgent_Admin" : "PatronMonitoringAgent_User";
 
             _mutex = new Mutex(true, appName, out bool createdNew);
 
             if (!createdNew)
             {
-                MessageBox.Show("Aplikace již běží v této úrovni oprávnění.", "Info",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                // Aplikace už běží
+                var logger = provider.GetService<ILoggerService>();
+                logger?.Info($"Tray application already running for this privilege level ({(isAdmin ? "Admin" : "User")})");
                 return;
             }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            using (var tray = new TrayApplicationContext(provider))
+            // Globální exception handler
+            Application.ThreadException += (sender, e) =>
             {
-                Application.Run(tray);
+                var logger = provider.GetService<ILoggerService>();
+                logger?.Error("Unhandled thread exception", e.Exception);
+            };
+
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+            {
+                var logger = provider.GetService<ILoggerService>();
+                logger?.Error("Unhandled domain exception", e.ExceptionObject as Exception);
+            };
+
+            try
+            {
+                using (var tray = new TrayApplicationContext(provider))
+                {
+                    Application.Run(tray);
+                }
+            }
+            catch (Exception ex)
+            {
+                var logger = provider.GetService<ILoggerService>();
+                logger?.Error("Fatal error in tray application", ex);
+                MessageBox.Show($"Kritická chyba: {ex.Message}", "Patron Monitoring Agent",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _mutex?.ReleaseMutex();
+                _mutex?.Dispose();
             }
         }
 
         static bool IsAdministrator()
         {
-            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            try
             {
-                WindowsPrincipal principal = new WindowsPrincipal(identity);
-                return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    WindowsPrincipal principal = new WindowsPrincipal(identity);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        static bool IsRunningAsSystem()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    return identity.IsSystem;
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -54,10 +110,19 @@ namespace PatronMonitoringAgent.Tray
         {
             ServiceCollection services = new ServiceCollection();
 
-            services.AddSingleton<ISessionProvider, Services.SessionMonitor>();
-            services.AddSingleton<SessionPipeServer>();
-
+            // Logger
             services.AddSingleton<ILoggerService, SerilogLoggerService>();
+
+            // Session provider pro získávání informací o aktuální session
+            services.AddSingleton<ISessionProvider, SessionMonitor>();
+
+            // Pipe server pro komunikaci se službou
+            services.AddSingleton<SessionPipeServer>(provider =>
+                new SessionPipeServer(
+                    provider.GetRequiredService<ISessionProvider>(),
+                    provider.GetRequiredService<ILoggerService>()
+                )
+            );
 
             return services.BuildServiceProvider();
         }
