@@ -1,15 +1,16 @@
-﻿<Project Sdk="WixToolset.Sdk/6.0.0">
+﻿<Project Sdk="WixToolset.Sdk/6.0.2">
+
 	<PropertyGroup>
-		<NewGuid>$([System.Guid]::NewGuid().ToString().ToUpper())</NewGuid>
-		<DefineConstants>ProductCode=$(NewGuid);MSIProductVersion=1.1.1.6</DefineConstants>
+		<OutputType>Package</OutputType>
+		<ProductVersion>1.0.0.0</ProductVersion>
+		<InstallerPlatform>x64</InstallerPlatform>
+		<DefaultCompressionLevel>high</DefaultCompressionLevel>
 	</PropertyGroup>
 
+	<!-- NuGet reference pro WiX rozšíření -->
 	<ItemGroup>
-    <PackageReference Include="WixToolset.Heat" Version="6.0.1" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Common\PatronMonitoringAgent.Common.csproj" />
-    <ProjectReference Include="..\PatronMonitoringAgent.Tray\PatronMonitoringAgent.Tray.csproj" />
-    <ProjectReference Include="..\PatronMonitoringAgent\PatronMonitoringAgent.csproj" />
-  </ItemGroup>
+		<PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+		<PackageReference Include="WixToolset.Util.wixext" Version="6.0.2" />
+	</ItemGroup>
+
 </Project>

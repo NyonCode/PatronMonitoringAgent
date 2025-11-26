@@ -25,6 +25,7 @@ namespace PatronMonitoringAgent
 
         public void StartAsync()
         {
+            logger.Info("");
             logger.Info("Starting Patron Monitoring Agent...");
 
             _watchdog = new WatchdogService(logger);

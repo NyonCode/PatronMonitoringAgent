@@ -1,62 +1,375 @@
-﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-	<Package Id="PTAv1.1.1.11" Name="Patron Monitoring Agent" Manufacturer="NyonCode" Version="1.1.1.14" Language="1033" UpgradeStrategy="majorUpgrade" Scope="perMachine" UpgradeCode="8E19EAFC-E56B-44AF-8445-24CD1FD9F8C0" Compressed="yes" InstallerVersion="500"> 
-		<MajorUpgrade DowngradeErrorMessage="!(loc.DowngradeError)" AllowSameVersionUpgrades="yes" />
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PatronMonitoringAgent Installer
+  WiX Toolset 6.0.2
+  
+  Build: dotnet build -c Release
+-->
 
+<?define AgentBin = "..\PatronMonitoringAgent\bin\Release\" ?>
+<?define TrayBin = "..\PatronMonitoringAgent.Tray\bin\Release\" ?>
 
-		<!-- Ovládací panel – ikona -->
-		<Icon Id="AppIcon" SourceFile="$(var.PatronMonitoringAgent.Tray.TargetDir)icon.ico" />
-		<Property Id="ARPPRODUCTICON" Value="AppIcon" />
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
-		<Property Id="ARPCONTACT" Value="info@patronmonitoring.cz" />
-		<Property Id="ARPURLINFOABOUT" Value="https://patronmonitoring.cz" />
+	<Package
+	  Name="Patron Monitoring Agent"
+	  Version="1.0.0.1"
+	  Manufacturer="NyonCode"
+	  UpgradeCode="A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+	  Language="1033"
+	  InstallerVersion="500"
+	  Scope="perMachine"
+	  Compressed="yes">
 
-		<!-- Zakázat tlačítko "Změnit" v Ovládacích panelech -->
-		<!--
-		<Property Id="ARPNOMODIFY" Value="1" />
-		<Property Id="ARPNOREMOVE" Value="0" />
-		-->
+		<SummaryInformation Description="Patron Monitoring Agent Installation" Manufacturer="NyonCode" />
 
-		<!-- Kontrola administrátorských práv -->
-		<!--
-		<Property Id="PRIVILEGED">
-			<RegistrySearch
-				Id="CheckPrivileged"
-				Root="HKLM"
-				Key="SOFTWARE\Microsoft\Windows\CurrentVersion"
-				Name="ProgramFilesDir"
-				Type="raw" />
-		</Property>
-		-->
-		
-		<Media Id="1" Cabinet="media1.cab" EmbedCab="yes" />
+		<Media Id="1" Cabinet="patron.cab" EmbedCab="yes" CompressionLevel="high" />
 
-		<Feature Id="Main">
-			<ComponentGroupRef Id="CommonComponents" />
-			<ComponentGroupRef Id="ServiceComponents" />
-			<ComponentGroupRef Id="TrayComponents" />
+		<MajorUpgrade
+		  DowngradeErrorMessage="A newer version is already installed."
+		  AllowSameVersionUpgrades="yes" />
+
+		<Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+		<Icon Id="ProductIcon" SourceFile="$(TrayBin)icon.ico" />
+
+		<!-- UI -->
+		<ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+		<WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+
+		<!-- Adresářová struktura -->
+		<StandardDirectory Id="ProgramFiles64Folder">
+			<Directory Id="ManufacturerFolder" Name="NyonCode">
+				<Directory Id="INSTALLFOLDER" Name="Patron Monitoring Agent">
+					<Directory Id="Amd64Folder" Name="amd64" />
+				</Directory>
+			</Directory>
+		</StandardDirectory>
+
+		<!-- ========================================== -->
+		<!-- HLAVNÍ KOMPONENTY                          -->
+		<!-- ========================================== -->
+		<ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+
+			<!-- === HLAVNÍ EXE A SLUŽBA === -->
+			<Component Id="MainExe" Guid="11111111-0000-0000-0000-000000000001">
+				<File Id="PatronMonitoringAgent.exe"
+					  Source="$(TrayBin)PatronMonitoringAgent.exe"
+					  KeyPath="yes" />
+				<ServiceInstall
+				  Id="ServiceInstaller"
+				  Type="ownProcess"
+				  Name="PatronMonitoringAgent"
+				  DisplayName="Patron Monitoring Agent"
+				  Description="Monitoring a sprava endpointu"
+				  Start="auto"
+				  Account="LocalSystem"
+				  ErrorControl="normal">
+					<util:ServiceConfig
+					  FirstFailureActionType="restart"
+					  SecondFailureActionType="restart"
+					  ThirdFailureActionType="restart"
+					  RestartServiceDelayInSeconds="60" />
+				</ServiceInstall>
+				<ServiceControl
+				  Id="ServiceControl"
+				  Name="PatronMonitoringAgent"
+				  Start="install"
+				  Stop="both"
+				  Remove="uninstall"
+				  Wait="yes" />
+			</Component>
+
+			<Component Id="MainConfig" Guid="11111111-0000-0000-0000-000000000002">
+				<File Source="$(TrayBin)PatronMonitoringAgent.exe.config" KeyPath="yes" />
+			</Component>
+
+			<Component Id="CommonDll" Guid="11111111-0000-0000-0000-000000000003">
+				<File Source="$(TrayBin)PatronMonitoringAgent.Common.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- === TRAY APLIKACE === -->
+			<Component Id="TrayExe" Guid="11111111-0000-0000-0000-000000000005">
+				<File Source="$(TrayBin)PatronMonitoringAgent.Tray.exe" KeyPath="yes" />
+			</Component>
+
+			<Component Id="TrayConfig" Guid="11111111-0000-0000-0000-000000000006">
+				<File Source="$(TrayBin)PatronMonitoringAgent.Tray.exe.config" KeyPath="yes" />
+			</Component>
+
+			<Component Id="IconFile" Guid="11111111-0000-0000-0000-000000000004">
+				<File Source="$(TrayBin)icon.ico" KeyPath="yes" />
+			</Component>
+
+			<Component Id="TrayAutostart" Guid="11111111-0000-0000-0000-000000000007">
+				<RegistryValue
+				  Root="HKLM"
+				  Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+				  Name="PatronMonitoringAgent"
+				  Type="string"
+				  Value="&quot;[INSTALLFOLDER]PatronMonitoringAgent.Tray.exe&quot;"
+				  KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- SERILOG                                    -->
+			<!-- ========================================== -->
+			<Component Id="Serilog" Guid="22222222-0000-0000-0000-000000000001">
+				<File Source="$(TrayBin)Serilog.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SerilogConsole" Guid="22222222-0000-0000-0000-000000000002">
+				<File Source="$(TrayBin)Serilog.Sinks.Console.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SerilogFile" Guid="22222222-0000-0000-0000-000000000003">
+				<File Source="$(TrayBin)Serilog.Sinks.File.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SerilogEventLog" Guid="22222222-0000-0000-0000-000000000004">
+				<File Source="$(TrayBin)Serilog.Sinks.EventLog.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SerilogCompact" Guid="22222222-0000-0000-0000-000000000005">
+				<File Source="$(TrayBin)Serilog.Formatting.Compact.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- POLLY                                      -->
+			<!-- ========================================== -->
+			<Component Id="Polly" Guid="22222222-0000-0000-0000-000000000006">
+				<File Source="$(TrayBin)Polly.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="PollyCore" Guid="22222222-0000-0000-0000-000000000007">
+				<File Source="$(TrayBin)Polly.Core.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- NEWTONSOFT                                 -->
+			<!-- ========================================== -->
+			<Component Id="Newtonsoft" Guid="22222222-0000-0000-0000-000000000008">
+				<File Source="$(TrayBin)Newtonsoft.Json.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- LIBREHARDWAREMONITOR                       -->
+			<!-- ========================================== -->
+			<Component Id="LibreHardware" Guid="22222222-0000-0000-0000-000000000009">
+				<File Source="$(TrayBin)LibreHardwareMonitorLib.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="HidSharp" Guid="22222222-0000-0000-0000-000000000010">
+				<File Source="$(TrayBin)HidSharp.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- MICROSOFT EXTENSIONS                       -->
+			<!-- ========================================== -->
+			<Component Id="MsExtDI" Guid="22222222-0000-0000-0000-000000000011">
+				<File Source="$(TrayBin)Microsoft.Extensions.DependencyInjection.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsExtDIAbs" Guid="22222222-0000-0000-0000-000000000012">
+				<File Source="$(TrayBin)Microsoft.Extensions.DependencyInjection.Abstractions.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsExtLogging" Guid="22222222-0000-0000-0000-000000000013">
+				<File Source="$(AgentBin)Microsoft.Extensions.Logging.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsExtLoggingAbs" Guid="22222222-0000-0000-0000-000000000014">
+				<File Source="$(TrayBin)Microsoft.Extensions.Logging.Abstractions.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsExtOptions" Guid="22222222-0000-0000-0000-000000000015">
+				<File Source="$(AgentBin)Microsoft.Extensions.Options.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsExtPrimitives" Guid="22222222-0000-0000-0000-000000000016">
+				<File Source="$(AgentBin)Microsoft.Extensions.Primitives.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- MICROSOFT BCL                              -->
+			<!-- ========================================== -->
+			<Component Id="MsBclAsync" Guid="22222222-0000-0000-0000-000000000017">
+				<File Source="$(TrayBin)Microsoft.Bcl.AsyncInterfaces.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsBclTime" Guid="22222222-0000-0000-0000-000000000018">
+				<File Source="$(TrayBin)Microsoft.Bcl.TimeProvider.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- MICROSOFT DIAGNOSTICS                      -->
+			<!-- ========================================== -->
+			<Component Id="MsDiagFast" Guid="22222222-0000-0000-0000-000000000019">
+				<File Source="$(TrayBin)Microsoft.Diagnostics.FastSerialization.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsDiagNetCore" Guid="22222222-0000-0000-0000-000000000020">
+				<File Source="$(TrayBin)Microsoft.Diagnostics.NETCore.Client.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsDiagTraceEvent" Guid="22222222-0000-0000-0000-000000000021">
+				<File Source="$(TrayBin)Microsoft.Diagnostics.Tracing.TraceEvent.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- MICROSOFT WIN32                            -->
+			<!-- ========================================== -->
+			<Component Id="MsWin32Registry" Guid="22222222-0000-0000-0000-000000000022">
+				<File Source="$(TrayBin)Microsoft.Win32.Registry.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- MICROSOFT WINDOWS EVENTTRACING             -->
+			<!-- ========================================== -->
+			<Component Id="MsEvtBootPrefetch" Guid="22222222-0000-0000-0000-000000000060">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.BootPrefetch.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtCpu" Guid="22222222-0000-0000-0000-000000000061">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Cpu.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtDisk" Guid="22222222-0000-0000-0000-000000000062">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Disk.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtEvents" Guid="22222222-0000-0000-0000-000000000063">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Events.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtFile" Guid="22222222-0000-0000-0000-000000000064">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.File.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtGraphics" Guid="22222222-0000-0000-0000-000000000023">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Graphics.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtHyperV" Guid="22222222-0000-0000-0000-000000000065">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.HyperV.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtMemory" Guid="22222222-0000-0000-0000-000000000066">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Memory.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtMetadata" Guid="22222222-0000-0000-0000-000000000067">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Metadata.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtNetwork" Guid="22222222-0000-0000-0000-000000000068">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Network.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtPower" Guid="22222222-0000-0000-0000-000000000069">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Power.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtProcesses" Guid="22222222-0000-0000-0000-000000000024">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Processes.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtProcessing" Guid="22222222-0000-0000-0000-000000000025">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Processing.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtProcessingCommunity" Guid="22222222-0000-0000-0000-000000000070">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Processing.Community.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtProcessingOutputRedir" Guid="22222222-0000-0000-0000-000000000071">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Processing.OutputRedirection.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtRegions" Guid="22222222-0000-0000-0000-000000000072">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Regions.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtRegistry" Guid="22222222-0000-0000-0000-000000000073">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Registry.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtScheduledTasks" Guid="22222222-0000-0000-0000-000000000074">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.ScheduledTasks.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtServices" Guid="22222222-0000-0000-0000-000000000075">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Services.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtSyscalls" Guid="22222222-0000-0000-0000-000000000076">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Syscalls.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtUtc" Guid="22222222-0000-0000-0000-000000000077">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.Utc.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="MsEvtWindowInFocus" Guid="22222222-0000-0000-0000-000000000078">
+				<File Source="$(TrayBin)Microsoft.Windows.EventTracing.WindowInFocus.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- SYSTEM.*                                   -->
+			<!-- ========================================== -->
+			<Component Id="SysBuffers" Guid="22222222-0000-0000-0000-000000000030">
+				<File Source="$(TrayBin)System.Buffers.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysCodeDom" Guid="22222222-0000-0000-0000-000000000031">
+				<File Source="$(AgentBin)System.CodeDom.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysImmutable" Guid="22222222-0000-0000-0000-000000000032">
+				<File Source="$(TrayBin)System.Collections.Immutable.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysAnnotations" Guid="22222222-0000-0000-0000-000000000033">
+				<File Source="$(AgentBin)System.ComponentModel.Annotations.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysDiagSrc" Guid="22222222-0000-0000-0000-000000000034">
+				<File Source="$(TrayBin)System.Diagnostics.DiagnosticSource.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysPipelines" Guid="22222222-0000-0000-0000-000000000035">
+				<File Source="$(TrayBin)System.IO.Pipelines.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysMemory" Guid="22222222-0000-0000-0000-000000000036">
+				<File Source="$(TrayBin)System.Memory.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysVectors" Guid="22222222-0000-0000-0000-000000000037">
+				<File Source="$(TrayBin)System.Numerics.Vectors.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysReflectMeta" Guid="22222222-0000-0000-0000-000000000038">
+				<File Source="$(TrayBin)System.Reflection.Metadata.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysReflectTypeExt" Guid="22222222-0000-0000-0000-000000000039">
+				<File Source="$(AgentBin)System.Reflection.TypeExtensions.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysUnsafe" Guid="22222222-0000-0000-0000-000000000040">
+				<File Source="$(TrayBin)System.Runtime.CompilerServices.Unsafe.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysAccess" Guid="22222222-0000-0000-0000-000000000041">
+				<File Source="$(AgentBin)System.Security.AccessControl.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysPrincipal" Guid="22222222-0000-0000-0000-000000000042">
+				<File Source="$(TrayBin)System.Security.Principal.Windows.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysTextEnc" Guid="22222222-0000-0000-0000-000000000043">
+				<File Source="$(TrayBin)System.Text.Encodings.Web.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysTextJson" Guid="22222222-0000-0000-0000-000000000044">
+				<File Source="$(TrayBin)System.Text.Json.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysChannels" Guid="22222222-0000-0000-0000-000000000045">
+				<File Source="$(TrayBin)System.Threading.Channels.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysTasksExt" Guid="22222222-0000-0000-0000-000000000046">
+				<File Source="$(TrayBin)System.Threading.Tasks.Extensions.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="SysValueTuple" Guid="22222222-0000-0000-0000-000000000047">
+				<File Source="$(TrayBin)System.ValueTuple.dll" KeyPath="yes" />
+			</Component>
+
+			<!-- ========================================== -->
+			<!-- INTEROP DLL                                -->
+			<!-- ========================================== -->
+			<Component Id="Dia2Lib" Guid="22222222-0000-0000-0000-000000000050">
+				<File Source="$(TrayBin)Dia2Lib.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="TraceReloggerLib" Guid="22222222-0000-0000-0000-000000000051">
+				<File Source="$(TrayBin)TraceReloggerLib.dll" KeyPath="yes" />
+			</Component>
+
+		</ComponentGroup>
+
+		<!-- ========================================== -->
+		<!-- NATIVE x64 DLL                             -->
+		<!-- ========================================== -->
+		<ComponentGroup Id="NativeAmd64Components" Directory="Amd64Folder">
+			<Component Id="KernelTraceControl" Guid="33333333-0000-0000-0000-000000000001">
+				<File Source="$(TrayBin)amd64\KernelTraceControl.dll" KeyPath="yes" />
+			</Component>
+			<Component Id="Msdia140" Guid="33333333-0000-0000-0000-000000000002">
+				<File Source="$(TrayBin)amd64\msdia140.dll" KeyPath="yes" />
+			</Component>
+		</ComponentGroup>
+
+		<!-- ========================================== -->
+		<!-- FEATURE                                    -->
+		<!-- ========================================== -->
+		<Feature Id="ProductFeature" Title="Patron Monitoring Agent" Level="1">
+			<ComponentGroupRef Id="ProductComponents" />
+			<ComponentGroupRef Id="NativeAmd64Components" />
 		</Feature>
 
+	</Package>
 
-		<!--
-		<CustomAction Id="CA_CheckAdminOnUninstall"
-			Error="Administrator privileges are required to uninstall the Patron Monitoring Agent application. Run the uninstall as an administrator or ask your system administrator for assistance." />
-		-->
-
-		<!-- Kontrola administrátorských práv při odinstalaci -->
-		
-		<!-- Kontrola při odinstalaci (Execute sequence - server-side) -->
-		<!--
-		<InstallExecuteSequence>
-			<Custom Action="CA_CheckAdminOnUninstall" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT Privileged' />
-		</InstallExecuteSequence>
-		-->
-
-		<!-- Kontrola v UI módu (UI sequence - client-side) -->
-		<!--
-		<InstallUISequence>
-			<Custom Action="CA_CheckAdminOnUninstall" Before="ExecuteAction" Condition='REMOVE="ALL" AND NOT Privileged' />
-		</InstallUISequence>
-		-->		
-
-  </Package>
 </Wix>

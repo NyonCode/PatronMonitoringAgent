@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <?include Variables.wxi ?>
+
+  <Fragment>
+
+    <!-- Hlavní feature - služba (povinná) -->
+	  <Feature
+		Id="ProductFeature"
+		Title="$(ProductName) Service"
+		Description="Core monitoring service that runs in background"
+		Level="1"
+		AllowAbsent="no"
+		AllowAdvertise="no"
+		InstallDefault="local"
+	  >
+
+		  <ComponentGroupRef Id="AgentComponents" />
+
+	  </Feature>
+
+    <!-- Volitelná feature - Tray aplikace -->
+    <Feature
+      Id="TrayFeature"
+      Title="$(ProductName) Tray Application"
+      Description="System tray application for user interaction and session monitoring"
+      Level="1"
+      AllowAbsent="yes"
+      AllowAdvertise="no"
+      InstallDefault="local">
+
+      <ComponentGroupRef Id="TrayComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+
+    </Feature>
+
+  </Fragment>
+
+</Wix>

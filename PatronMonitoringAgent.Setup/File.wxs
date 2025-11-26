@@ -1,0 +1,377 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+	<?include Variables.wxi ?>
+
+	<Fragment>
+
+		<!-- ============================================ -->
+		<!-- HLAVNÍ SLUŽBA - PatronMonitoringAgent       -->
+		<!-- ============================================ -->
+
+		<ComponentGroup Id="AgentComponents" Directory="INSTALLFOLDER">
+
+			<!-- Hlavní EXE služby -->
+			<Component Id="AgentExe" Guid="11111111-1111-1111-1111-111111111111">
+				<File Id="PatronMonitoringAgent.exe"
+					  Name="PatronMonitoringAgent.exe"
+					  Source="!(bindpath.TrayBin)PatronMonitoringAgent.exe"
+					  KeyPath="yes">
+
+					<!-- Firewall pravidlo -->
+					<!-- <fw:FirewallException Id="AgentFirewall" Name="$(ServiceDisplayName)" Scope="any" /> -->
+				</File>
+
+				<!-- Instalace Windows služby -->
+				<ServiceInstall
+				  Id="ServiceInstaller"
+				  Type="ownProcess"
+				  Name="$(ServiceName)"
+				  DisplayName="$(ServiceDisplayName)"
+				  Description="$(ServiceDescription)"
+				  Start="auto"
+				  Account="LocalSystem"
+				  ErrorControl="normal"
+				  Interactive="no">
+
+					<!-- Automatický restart při selhání -->
+					<util:ServiceConfig
+					  FirstFailureActionType="restart"
+					  SecondFailureActionType="restart"
+					  ThirdFailureActionType="restart"
+					  RestartServiceDelayInSeconds="60"
+					  ResetPeriodInDays="1" />
+
+				</ServiceInstall>
+
+				<!-- Kontrola služby -->
+				<ServiceControl
+				  Id="ServiceControl"
+				  Name="$(ServiceName)"
+				  Start="install"
+				  Stop="both"
+				  Remove="uninstall"
+				  Wait="yes" />
+
+			</Component>
+
+			<!-- Agent Config -->
+			<Component Id="AgentConfig" Guid="11111111-1111-1111-1111-111111111112">
+				<File Id="PatronMonitoringAgent.exe.config"
+					  Name="PatronMonitoringAgent.exe.config"
+					  Source="!(bindpath.TrayBin)PatronMonitoringAgent.exe.config"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Icon -->
+			<Component Id="AgentIcon" Guid="11111111-1111-1111-1111-111111111113">
+				<File Id="icon.ico"
+					  Name="icon.ico"
+					  Source="!(bindpath.TrayBin)icon.ico"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Common DLL -->
+			<Component Id="CommonDll" Guid="11111111-1111-1111-1111-111111111114">
+				<File Id="PatronMonitoringAgent.Common.dll"
+					  Name="PatronMonitoringAgent.Common.dll"
+					  Source="!(bindpath.TrayBin)PatronMonitoringAgent.Common.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- ============================================ -->
+			<!-- ZÁVISLOSTI - NuGet balíčky                  -->
+			<!-- ============================================ -->
+
+			<!-- Newtonsoft.Json -->
+			<Component Id="NewtonsoftJson" Guid="22222222-2222-2222-2222-222222222201">
+				<File Id="Newtonsoft.Json.dll"
+					  Name="Newtonsoft.Json.dll"
+					  Source="!(bindpath.TrayBin)Newtonsoft.Json.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Serilog -->
+			<Component Id="Serilog" Guid="22222222-2222-2222-2222-222222222202">
+				<File Id="Serilog.dll"
+					  Name="Serilog.dll"
+					  Source="!(bindpath.TrayBin)Serilog.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SerilogConsole" Guid="22222222-2222-2222-2222-222222222203">
+				<File Id="Serilog.Sinks.Console.dll"
+					  Name="Serilog.Sinks.Console.dll"
+					  Source="!(bindpath.TrayBin)Serilog.Sinks.Console.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SerilogFile" Guid="22222222-2222-2222-2222-222222222204">
+				<File Id="Serilog.Sinks.File.dll"
+					  Name="Serilog.Sinks.File.dll"
+					  Source="!(bindpath.TrayBin)Serilog.Sinks.File.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SerilogEventLog" Guid="22222222-2222-2222-2222-222222222205">
+				<File Id="Serilog.Sinks.EventLog.dll"
+					  Name="Serilog.Sinks.EventLog.dll"
+					  Source="!(bindpath.TrayBin)Serilog.Sinks.EventLog.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SerilogCompact" Guid="22222222-2222-2222-2222-222222222206">
+				<File Id="Serilog.Formatting.Compact.dll"
+					  Name="Serilog.Formatting.Compact.dll"
+					  Source="!(bindpath.TrayBin)Serilog.Formatting.Compact.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Polly -->
+			<Component Id="Polly" Guid="22222222-2222-2222-2222-222222222207">
+				<File Id="Polly.dll"
+					  Name="Polly.dll"
+					  Source="!(bindpath.TrayBin)Polly.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="PollyCore" Guid="22222222-2222-2222-2222-222222222208">
+				<File Id="Polly.Core.dll"
+					  Name="Polly.Core.dll"
+					  Source="!(bindpath.TrayBin)Polly.Core.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- LibreHardwareMonitor -->
+			<Component Id="LibreHardwareMonitor" Guid="22222222-2222-2222-2222-222222222209">
+				<File Id="LibreHardwareMonitorLib.dll"
+					  Name="LibreHardwareMonitorLib.dll"
+					  Source="!(bindpath.TrayBin)LibreHardwareMonitorLib.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="HidSharp" Guid="22222222-2222-2222-2222-222222222210">
+				<File Id="HidSharp.dll"
+					  Name="HidSharp.dll"
+					  Source="!(bindpath.TrayBin)HidSharp.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Microsoft Extensions -->
+			<Component Id="MsExtDI" Guid="22222222-2222-2222-2222-222222222211">
+				<File Id="Microsoft.Extensions.DependencyInjection.dll"
+					  Name="Microsoft.Extensions.DependencyInjection.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.DependencyInjection.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsExtDIAbs" Guid="22222222-2222-2222-2222-222222222212">
+				<File Id="Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+					  Name="Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.DependencyInjection.Abstractions.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsExtLogging" Guid="22222222-2222-2222-2222-222222222213">
+				<File Id="Microsoft.Extensions.Logging.dll"
+					  Name="Microsoft.Extensions.Logging.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.Logging.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsExtLoggingAbs" Guid="22222222-2222-2222-2222-222222222214">
+				<File Id="Microsoft.Extensions.Logging.Abstractions.dll"
+					  Name="Microsoft.Extensions.Logging.Abstractions.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.Logging.Abstractions.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsExtOptions" Guid="22222222-2222-2222-2222-222222222215">
+				<File Id="Microsoft.Extensions.Options.dll"
+					  Name="Microsoft.Extensions.Options.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.Options.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsExtPrimitives" Guid="22222222-2222-2222-2222-222222222216">
+				<File Id="Microsoft.Extensions.Primitives.dll"
+					  Name="Microsoft.Extensions.Primitives.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Extensions.Primitives.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Microsoft BCL -->
+			<Component Id="MsBclAsync" Guid="22222222-2222-2222-2222-222222222217">
+				<File Id="Microsoft.Bcl.AsyncInterfaces.dll"
+					  Name="Microsoft.Bcl.AsyncInterfaces.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Bcl.AsyncInterfaces.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="MsBclTime" Guid="22222222-2222-2222-2222-222222222218">
+				<File Id="Microsoft.Bcl.TimeProvider.dll"
+					  Name="Microsoft.Bcl.TimeProvider.dll"
+					  Source="!(bindpath.TrayBin)Microsoft.Bcl.TimeProvider.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- System packages -->
+			<Component Id="SysBuffers" Guid="22222222-2222-2222-2222-222222222219">
+				<File Id="System.Buffers.dll"
+					  Name="System.Buffers.dll"
+					  Source="!(bindpath.TrayBin)System.Buffers.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysMemory" Guid="22222222-2222-2222-2222-222222222220">
+				<File Id="System.Memory.dll"
+					  Name="System.Memory.dll"
+					  Source="!(bindpath.TrayBin)System.Memory.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysTasksExt" Guid="22222222-2222-2222-2222-222222222221">
+				<File Id="System.Threading.Tasks.Extensions.dll"
+					  Name="System.Threading.Tasks.Extensions.dll"
+					  Source="!(bindpath.TrayBin)System.Threading.Tasks.Extensions.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysRuntimeUnsafe" Guid="22222222-2222-2222-2222-222222222222">
+				<File Id="System.Runtime.CompilerServices.Unsafe.dll"
+					  Name="System.Runtime.CompilerServices.Unsafe.dll"
+					  Source="!(bindpath.TrayBin)System.Runtime.CompilerServices.Unsafe.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysNumericsVectors" Guid="22222222-2222-2222-2222-222222222223">
+				<File Id="System.Numerics.Vectors.dll"
+					  Name="System.Numerics.Vectors.dll"
+					  Source="!(bindpath.TrayBin)System.Numerics.Vectors.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysTextJson" Guid="22222222-2222-2222-2222-222222222224">
+				<File Id="System.Text.Json.dll"
+					  Name="System.Text.Json.dll"
+					  Source="!(bindpath.TrayBin)System.Text.Json.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysTextEncodings" Guid="22222222-2222-2222-2222-222222222225">
+				<File Id="System.Text.Encodings.Web.dll"
+					  Name="System.Text.Encodings.Web.dll"
+					  Source="!(bindpath.TrayBin)System.Text.Encodings.Web.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysSecurityPrincipal" Guid="22222222-2222-2222-2222-222222222226">
+				<File Id="System.Security.Principal.Windows.dll"
+					  Name="System.Security.Principal.Windows.dll"
+					  Source="!(bindpath.TrayBin)System.Security.Principal.Windows.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysSecurityAccess" Guid="22222222-2222-2222-2222-222222222227">
+				<File Id="System.Security.AccessControl.dll"
+					  Name="System.Security.AccessControl.dll"
+					  Source="!(bindpath.TrayBin)System.Security.AccessControl.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysCollImmutable" Guid="22222222-2222-2222-2222-222222222228">
+				<File Id="System.Collections.Immutable.dll"
+					  Name="System.Collections.Immutable.dll"
+					  Source="!(bindpath.TrayBin)System.Collections.Immutable.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysDiagnostics" Guid="22222222-2222-2222-2222-222222222229">
+				<File Id="System.Diagnostics.DiagnosticSource.dll"
+					  Name="System.Diagnostics.DiagnosticSource.dll"
+					  Source="!(bindpath.TrayBin)System.Diagnostics.DiagnosticSource.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<Component Id="SysChannels" Guid="22222222-2222-2222-2222-222222222230">
+				<File Id="System.Threading.Channels.dll"
+					  Name="System.Threading.Channels.dll"
+					  Source="!(bindpath.TrayBin)System.Threading.Channels.dll"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- ============================================ -->
+			<!-- REGISTRY                                    -->
+			<!-- ============================================ -->
+
+			<!-- Registry Entries 
+			<Component Id="RegistryEntries" Guid="33333333-3333-3333-3333-333333333301">
+				<RegistryKey Root="$(RegistryRoot)" Key="$(RegistryKey)">
+					<RegistryValue Type="string" Name="InstallPath" Value="[INSTALLFOLDER]" KeyPath="yes" />
+					<RegistryValue Type="string" Name="Version" Value="$(ProductVersion)" />
+				</RegistryKey>
+			</Component>
+			-->
+
+		</ComponentGroup>
+
+		<!-- ============================================ -->
+		<!-- TRAY APLIKACE                               -->
+		<!-- ============================================ -->
+
+		<ComponentGroup Id="TrayComponents" Directory="INSTALLFOLDER">
+
+			<!-- Tray EXE -->
+			<Component Id="TrayExe" Guid="44444444-4444-4444-4444-444444444401">
+				<File Id="PatronMonitoringAgent.Tray.exe"
+					  Name="$(TrayExeName)"
+					  Source="!(bindpath.TrayBin)$(TrayExeName)"
+					  KeyPath="yes" />
+			</Component>
+
+			<!-- Tray Config -->
+			<Component Id="TrayConfig" Guid="44444444-4444-4444-4444-444444444402">
+				<File Id="PatronMonitoringAgent.Tray.exe.config"
+					  Name="PatronMonitoringAgent.Tray.exe.config"
+					  Source="!(bindpath.TrayBin)PatronMonitoringAgent.Tray.exe.config"
+					  KeyPath="yes" />
+			</Component>
+
+
+		</ComponentGroup>
+
+		<!-- ============================================ -->
+		<!-- ZÁSTUPCI                                    -->
+		<!-- ============================================ -->
+
+		<!-- 
+		<ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+
+			<Component Id="ApplicationShortcut" Guid="55555555-5555-5555-5555-555555555501">
+				<Shortcut
+				  Id="ApplicationStartMenuShortcut"
+				  Name="$(ProductName)"
+				  Description="$(ProductName) Tray Application"
+				  Target="[INSTALLFOLDER]$(TrayExeName)"
+				  WorkingDirectory="INSTALLFOLDER"
+				  Icon="icon.ico" />
+
+				<RemoveFolder Id="CleanUpShortCut" Directory="ApplicationProgramsFolder" On="uninstall" />
+
+				<RegistryValue
+				  Root="HKCU"
+				  Key="Software\$(Manufacturer)\$(ProductName)"
+				  Name="installed"
+				  Type="integer"
+				  Value="1"
+				  KeyPath="yes" />
+			</Component>
+
+		</ComponentGroup>
+		-->
+
+	</Fragment>
+
+</Wix>

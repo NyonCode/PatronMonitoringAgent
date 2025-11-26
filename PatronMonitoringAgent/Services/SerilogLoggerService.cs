@@ -27,10 +27,12 @@ namespace PatronMonitoringAgent.Services
             {
                 Console.WriteLine($"Složka '{logDirectory}' byla úspěšně vytvořena nebo už existuje.");
                 Console.WriteLine($"📁 Logovací soubor bude zde: {fullPath}");
+                Log.Information($"📁 Logovací soubor bude zde: {fullPath}");
             }
             else
             {
                 Console.WriteLine($"❌ Složku '{logDirectory}' se nepodařilo vytvořit.");
+                Log.Error($"❌ Složku '{logDirectory}' se nepodařilo vytvořit.");
             }
 
             

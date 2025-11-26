@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!-- 
+    Centrální definice proměnných
+    Změňte zde pro nové verze
+  -->
+
+  <!-- Product info -->
+  <?define ProductName = "Patron Monitoring Agent" ?>
+  <?define ProductVersion = "1.0.0.0" ?>
+  <?define Manufacturer = "NyonCode" ?>
+  
+  <!-- DŮLEŽITÉ: Nikdy neměňte UpgradeCode po prvním releasu! -->
+  <?define UpgradeCode = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890" ?>
+
+  <!-- Služba -->
+  <?define ServiceName = "PatronMonitoringAgent" ?>
+  <?define ServiceDisplayName = "Patron Monitoring Agent" ?>
+  <?define ServiceDescription = "Monitoring a správa endpointů pro EMS" ?>
+
+  <!-- Tray aplikace -->
+  <?define TrayExeName = "PatronMonitoringAgent.Tray.exe" ?>
+  <?define TrayDisplayName = "Patron Monitoring Agent Tray" ?>
+
+  <!-- Registry -->
+  <?define RegistryRoot = "HKLM" ?>
+  <?define RegistryKey = "SOFTWARE\NyonCode\Patron Monitoring Agent" ?>
+
+  <!-- Instalační složka -->
+  <?define InstallFolderName = "Patron Monitoring Agent" ?>
+
+</Include>
