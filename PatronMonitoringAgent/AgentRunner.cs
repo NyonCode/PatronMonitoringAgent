@@ -8,7 +8,10 @@ using LibreHardwareMonitor.Hardware;
 
 namespace PatronMonitoringAgent
 {
-    
+
+    /// <summary>
+    /// Manages the main operational loop of the Patron Monitoring Agent, including initialization,
+    /// </summary>
     public class AgentRunner
     {
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
@@ -17,12 +20,19 @@ namespace PatronMonitoringAgent
         private Task _mainLoop;
         private readonly IServiceProvider provider;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="AgentRunner"/> class with the specified service provider.
+        /// </summary>
+        /// <param name="provider"></param>
         public AgentRunner(IServiceProvider provider)
         {
             this.provider = provider;
             this.logger = provider.GetRequiredService<ILoggerService>();
         }
 
+        /// <summary>
+        /// Starts the agent's main operational loop and the watchdog service asynchronously.
+        /// </summary>
         public void StartAsync()
         {
             logger.Info("");
@@ -37,6 +47,9 @@ namespace PatronMonitoringAgent
             _mainLoop = Task.Run(async () => await MainLoop(_cts.Token));
         }
 
+        /// <summary>
+        /// Stops the agent's main operational loop and the watchdog service gracefully. 
+        /// </summary>
         public void Stop()
         {
             _cts.Cancel();
@@ -44,6 +57,21 @@ namespace PatronMonitoringAgent
             _watchdog.Stop();
         }
 
+        /// <summary>
+        /// Executes the main operational loop of the service, performing periodic tasks such as sending  heartbeat
+        /// data, handling remote commands, and uploading logs. The loop continues until the  provided <see
+        /// cref="CancellationToken"/> signals cancellation.
+        /// </summary>
+        /// <remarks>This method initializes and utilizes various services, including configuration,
+        /// system monitoring,  drive monitoring, Laravel API client, and session management, to perform its operations.
+        /// It ensures  the client is registered with the server, periodically sends heartbeat data, handles remote
+        /// commands,  and uploads logs. The method also includes retry logic for handling API unavailability, with an 
+        /// exponential backoff mechanism for delays between retries.  The loop is designed to be resilient to transient
+        /// errors, logging warnings and errors as appropriate.  If the API becomes unavailable for an extended period,
+        /// the method logs the issue and continues retrying  until cancellation is requested.</remarks>
+        /// <param name="ct">A <see cref="CancellationToken"/> used to signal when the loop should terminate. The loop  will exit
+        /// gracefully when cancellation is requested.</param>
+        /// <returns></returns>
         private async Task MainLoop(CancellationToken ct)
         {
             logger.Info("Starting main loop...");
@@ -176,13 +204,32 @@ namespace PatronMonitoringAgent
             }
         }
 
-
-        public async Task OnShutdown()
+        /// <summary>
+        /// Sends a shutdown notification to the server.
+        /// </summary>
+        public void OnShutdown()
         {
-            var config = provider.GetRequiredService<IConfigurationProvider>();
-            var laravelApiClient = provider.GetRequiredService<LaravelApiClient>();
+            try
+            {
+                var config = provider.GetRequiredService<IConfigurationProvider>();
+                var laravelApiClient = provider.GetRequiredService<ILaravelApiClient>();
 
-            await laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = "shutdown" });
+                // Synchronní volání s timeout
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                {
+                    var task = laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = "shutdown" }, cts.Token);
+                    task.GetAwaiter().GetResult();  // Blokující čekání
+                    logger.Info("Shutdown notification sent successfully.");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                logger.Warning("Shutdown notification timed out.");
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Failed to send shutdown notification.", ex);
+            }
         }
     }
 }

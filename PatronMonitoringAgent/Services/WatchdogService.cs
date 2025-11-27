@@ -197,7 +197,7 @@ namespace PatronMonitoringAgent.Services
         private async Task Loop(CancellationToken token)
         {
             // Počkáme chvíli po startu služby
-            await Task.Delay(TimeSpan.FromSeconds(10), token);
+            await Task.Delay(TimeSpan.FromSeconds(60), token);
 
             while (!token.IsCancellationRequested)
             {
@@ -255,9 +255,32 @@ namespace PatronMonitoringAgent.Services
 
                     if (!trayRunning)
                     {
-                        _logger.Warning($"Watchdog: Tray not running for session {session.SessionId} (user: {session.Username}). Starting tray...");
+                        // Přidej delay před pokusem o start - možná se tray ještě startuje
+                        _logger.Warning($"Watchdog: Tray not detected for session {session.SessionId}. Waiting 5s before restart attempt...");
+                        Thread.Sleep(5000);
+
+                        // Zkontroluj znovu
+                        trayRunning = IsTrayRunningForSession(session.SessionId);
+                        if (trayRunning)
+                        {
+                            _logger.Info($"Watchdog: Tray now running for session {session.SessionId} after wait.");
+                            continue;
+                        }
+
+                        _logger.Warning($"Watchdog: Starting tray for session {session.SessionId} (user: {session.Username})");
                         LogIncident(DateTime.UtcNow, DateTime.MinValue, $"tray-session-{session.SessionId}");
                         StartTrayInUserSession(session.SessionId);
+
+                        // Počkej a ověř že se spustila
+                        Thread.Sleep(3000);
+                        if (IsTrayRunningForSession(session.SessionId))
+                        {
+                            _logger.Info($"Watchdog: Tray successfully started for session {session.SessionId}");
+                        }
+                        else
+                        {
+                            _logger.Error($"Watchdog: Tray failed to start for session {session.SessionId}");
+                        }
                     }
                     else
                     {
