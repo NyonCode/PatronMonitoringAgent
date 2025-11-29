@@ -1,106 +1,68 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PatronMonitoringAgent.Common;
+using PatronMonitoringAgent.Services;
 using System;
+using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using PatronMonitoringAgent.Services;
-using LibreHardwareMonitor.Hardware;
+using Newtonsoft.Json;
 
 namespace PatronMonitoringAgent
 {
-
-    /// <summary>
-    /// Manages the main operational loop of the Patron Monitoring Agent, including initialization,
-    /// </summary>
     public class AgentRunner
     {
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
-        private ILoggerService logger;
+        private readonly ILoggerService _logger;
+        private readonly IServiceProvider _provider;
         private WatchdogService _watchdog;
         private Task _mainLoop;
-        private readonly IServiceProvider provider;
+        private int _shutdownNotificationSent = 0;
 
-        /// <summary>
-        /// Initializes a new instance of the <see cref="AgentRunner"/> class with the specified service provider.
-        /// </summary>
-        /// <param name="provider"></param>
         public AgentRunner(IServiceProvider provider)
         {
-            this.provider = provider;
-            this.logger = provider.GetRequiredService<ILoggerService>();
+            _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+            _logger = provider.GetRequiredService<ILoggerService>();
         }
 
-        /// <summary>
-        /// Starts the agent's main operational loop and the watchdog service asynchronously.
-        /// </summary>
         public void StartAsync()
         {
-            logger.Info("");
-            logger.Info("Starting Patron Monitoring Agent...");
+            _logger.Info("Starting Patron Monitoring Agent...");
 
-            _watchdog = new WatchdogService(logger);
-
-            logger.Info("Starting Watchdog service...");
+            _watchdog = new WatchdogService(_logger);
+            _logger.Info("Starting Watchdog service...");
             _watchdog.Start();
-
 
             _mainLoop = Task.Run(async () => await MainLoop(_cts.Token));
         }
 
-        /// <summary>
-        /// Stops the agent's main operational loop and the watchdog service gracefully. 
-        /// </summary>
         public void Stop()
         {
             _cts.Cancel();
-            _mainLoop.Wait();
-            _watchdog.Stop();
+
+            try
+            {
+                _mainLoop?.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch { }
+
+            _watchdog?.Stop();
         }
 
-        /// <summary>
-        /// Executes the main operational loop of the service, performing periodic tasks such as sending  heartbeat
-        /// data, handling remote commands, and uploading logs. The loop continues until the  provided <see
-        /// cref="CancellationToken"/> signals cancellation.
-        /// </summary>
-        /// <remarks>This method initializes and utilizes various services, including configuration,
-        /// system monitoring,  drive monitoring, Laravel API client, and session management, to perform its operations.
-        /// It ensures  the client is registered with the server, periodically sends heartbeat data, handles remote
-        /// commands,  and uploads logs. The method also includes retry logic for handling API unavailability, with an 
-        /// exponential backoff mechanism for delays between retries.  The loop is designed to be resilient to transient
-        /// errors, logging warnings and errors as appropriate.  If the API becomes unavailable for an extended period,
-        /// the method logs the issue and continues retrying  until cancellation is requested.</remarks>
-        /// <param name="ct">A <see cref="CancellationToken"/> used to signal when the loop should terminate. The loop  will exit
-        /// gracefully when cancellation is requested.</param>
-        /// <returns></returns>
         private async Task MainLoop(CancellationToken ct)
         {
-            logger.Info("Starting main loop...");
+            IConfigurationProvider config = _provider.GetRequiredService<IConfigurationProvider>();
+            IRemoteCommandHandler remoteCmd = _provider.GetRequiredService<IRemoteCommandHandler>();
+            ISystemMonitor systemMonitor = _provider.GetRequiredService<ISystemMonitor>();
+            IDriveMonitor driveMonitor = _provider.GetRequiredService<IDriveMonitor>();
+            ILaravelApiClient laravelApiClient = _provider.GetRequiredService<ILaravelApiClient>();
+            SessionService sessionService = _provider.GetRequiredService<SessionService>();
 
-            IConfigurationProvider config = provider.GetRequiredService<IConfigurationProvider>();
-            logger.Info("Configuration provider loaded.");
+            _logger.Info("Patron Monitoring Agent service starting...");
 
-
-            IRemoteCommandHandler remoteCmd = provider.GetRequiredService<IRemoteCommandHandler>();
-            //IUpdateService update = provider.GetRequiredService<IUpdateService>();
-            
-            ISystemMonitor systemMonitor = provider.GetRequiredService<ISystemMonitor>();
-            logger.Info("System monitor loaded.");
-
-            IDriveMonitor driveMonitor = provider.GetRequiredService<IDriveMonitor>();
-            logger.Info("Drive monitor loaded.");
-
-            ILaravelApiClient laravelApiClient = provider.GetRequiredService<ILaravelApiClient>();
-            logger.Info("Laravel API client loaded.");
-
-            SessionService sessionService = provider.GetRequiredService<SessionService>();
-            logger.Info("Session service loaded.");
-
-            logger.Info("Patron Monitoring Agent service starting...");
-
-            // Waiting for API availability
             await laravelApiClient.WaitForApiAsync(ct);
 
-            logger.Info("Registering client to server...");
+            _logger.Info("Registering client to server...");
 
             var registrationData = new
             {
@@ -114,7 +76,7 @@ namespace PatronMonitoringAgent
 
             if (regResponse.Status != "ok")
             {
-                logger.Error("Failed to register client.");
+                _logger.Error("Failed to register client.");
                 return;
             }
 
@@ -122,20 +84,16 @@ namespace PatronMonitoringAgent
             config.SaveInterval(regResponse.Interval ?? 60);
 
             int apiFailureCount = 0;
-            int retryDelay = 30_000; // 30s
-            const int maxRetryDelay = 900_000; // 15min
+            int retryDelay = 30_000;
+            const int maxRetryDelay = 900_000;
 
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
-                    // Report watchdog heartbeat
-                    if (_watchdog != null && _watchdog is WatchdogService watchdog)
-                    {
-                        watchdog.ReportAgentAlive();
-                    }
+                    _watchdog?.ReportAgentAlive();
 
-                    if (laravelApiClient is ILaravelApiClient laravelCheck && !await laravelCheck.IsApiAvailableAsync(ct))
+                    if (!await laravelApiClient.IsApiAvailableAsync(ct))
                         throw new Exception("API unavailable");
 
                     var heartbeatData = new
@@ -145,90 +103,127 @@ namespace PatronMonitoringAgent
                         system_info = systemMonitor.GetSystemInfo(),
                         system_monitor = systemMonitor.GetCurrentUsage(),
                         network_info = systemMonitor.GetNetworkInfo(),
-                        session_info = sessionService.GetSessionInfoAsync().Result,
+                        session_info = await sessionService.GetSessionInfoAsync(),
                     };
 
-                    Console.WriteLine("Send heartbeat info");
                     var hbResponse = await laravelApiClient.SendHeartbeatAsync(config.GetUUID(), heartbeatData, ct);
 
-                    if (hbResponse.Interval != config.GetInterval())
+                    if (hbResponse.Interval.HasValue && hbResponse.Interval != config.GetInterval())
                         config.SaveInterval(hbResponse.Interval.Value);
 
                     if (hbResponse.RemoteCommands != null)
-                        await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands);
-
-                    //if (!string.IsNullOrEmpty(hbResponse.UpdateUrl))
-                    //    await update.DownloadAndInstallAsync(hbResponse.UpdateUrl);
+                        await remoteCmd.HandleCommandsAsync(hbResponse.RemoteCommands, ct);
 
                     var logs = SerilogLoggerService.CollectLogs();
                     var syslogs = systemMonitor.GetSystemLogs();
 
-                    Console.WriteLine("Send logs");
                     await laravelApiClient.SendLogsAsync(config.GetUUID(), new { logs, system_logs = syslogs }, ct);
 
-                    // Po úspěchu resetuj failovací počítadlo a zpoždění
                     apiFailureCount = 0;
                     retryDelay = 30_000;
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
                 }
                 catch (Exception ex)
                 {
                     apiFailureCount++;
-                    logger.Warning($"Main loop error (API unavailable?): {ex.Message}");
+                    _logger.Warning($"Main loop error: {ex.Message}");
 
-                    if (apiFailureCount == 5 || apiFailureCount == 9)
-                        logger.Error("API still unavailable after multiple failures.");
+                    if (apiFailureCount == 5 || apiFailureCount == 10)
+                        _logger.Error("API unavailable after multiple failures.");
 
                     try
                     {
                         await Task.Delay(retryDelay, ct);
                     }
-                    catch (TaskCanceledException)
+                    catch (OperationCanceledException)
                     {
-                        logger.Info("Main loop delay canceled.");
                         break;
                     }
 
                     retryDelay = Math.Min(retryDelay * 2, maxRetryDelay);
-                    continue;
                 }
 
                 try
                 {
                     await Task.Delay(config.GetInterval() * 1000, ct);
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException)
                 {
-                    logger.Info("Main loop interval delay canceled.");
                     break;
                 }
             }
+
+            _logger.Info("Main loop ended.");
         }
 
-        /// <summary>
-        /// Sends a shutdown notification to the server.
-        /// </summary>
         public void OnShutdown()
         {
+            // Atomic check - zajistí že se pošle pouze jednou
+            if (Interlocked.Exchange(ref _shutdownNotificationSent, 1) == 1)
+            {
+                return;
+            }
+
             try
             {
-                var config = provider.GetRequiredService<IConfigurationProvider>();
-                var laravelApiClient = provider.GetRequiredService<ILaravelApiClient>();
+                _logger?.Info("Sending shutdown notification...");
 
-                // Synchronní volání s timeout
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                var config = _provider.GetRequiredService<IConfigurationProvider>();
+                var uuid = config.GetUUID();
+                var token = config.GetToken();
+
+                if (string.IsNullOrEmpty(uuid))
                 {
-                    var task = laravelApiClient.SendShutdownAsync(config.GetUUID(), new { status = "shutdown" }, cts.Token);
-                    task.GetAwaiter().GetResult();  // Blokující čekání
-                    logger.Info("Shutdown notification sent successfully.");
+                    _logger?.Warning("Cannot send shutdown - no UUID");
+                    return;
+                }
+
+                // WebRequest - rychlejší inicializace než HttpClient
+                var url = $"https://patronmonitoring.cz/api/clients/{uuid}/shutdown";
+                var request = WebRequest.CreateHttp(url);
+                request.Method = "POST";
+                request.ContentType = "application/json";
+                request.Timeout = 2000;
+                request.ReadWriteTimeout = 2000;
+
+                // Ignoruj SSL chyby při shutdown
+                request.ServerCertificateValidationCallback = (sender, cert, chain, errors) => true;
+
+                if (!string.IsNullOrEmpty(token))
+                {
+                    request.Headers.Add("Authorization", $"Bearer {token}");
+                }
+
+                var payload = JsonConvert.SerializeObject(new
+                {
+                    status = "shutdown",
+                    timestamp = DateTime.UtcNow.ToString("o"),
+                    hostname = Environment.MachineName
+                });
+
+                var bytes = Encoding.UTF8.GetBytes(payload);
+                request.ContentLength = bytes.Length;
+
+                using (var stream = request.GetRequestStream())
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    _logger?.Info($"Shutdown notification sent: {response.StatusCode}");
                 }
             }
-            catch (OperationCanceledException)
+            catch (WebException ex)
             {
-                logger.Warning("Shutdown notification timed out.");
+                _logger?.Warning($"Shutdown notification failed: {ex.Status}");
             }
             catch (Exception ex)
             {
-                logger.Error("Failed to send shutdown notification.", ex);
+                _logger?.Warning($"Shutdown notification error: {ex.Message}");
             }
         }
     }

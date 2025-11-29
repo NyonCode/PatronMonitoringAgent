@@ -1,11 +1,11 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using PatronMonitoringAgent.Common;
+using PatronMonitoringAgent.Services;
+using PatronMonitoringAgent.Tray.Communication;
 using System;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
-using PatronMonitoringAgent.Common;
-using PatronMonitoringAgent.Tray.Communication;
-using PatronMonitoringAgent.Services;
 
 namespace PatronMonitoringAgent.Tray
 {
@@ -33,8 +33,6 @@ namespace PatronMonitoringAgent.Tray
             if (!createdNew)
             {
                 // Aplikace už běží
-                var logger = provider.GetService<ILoggerService>();
-                logger?.Info($"Tray application already running for this privilege level ({(isAdmin ? "Admin" : "User")})");
                 return;
             }
 
@@ -44,14 +42,13 @@ namespace PatronMonitoringAgent.Tray
             // Globální exception handler
             Application.ThreadException += (sender, e) =>
             {
-                var logger = provider.GetService<ILoggerService>();
-                logger?.Error("Unhandled thread exception", e.Exception);
+                // Log to console only - no file access
+                Console.WriteLine($"[ERROR] Unhandled thread exception: {e.Exception.Message}");
             };
 
             AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
             {
-                var logger = provider.GetService<ILoggerService>();
-                logger?.Error("Unhandled domain exception", e.ExceptionObject as Exception);
+                Console.WriteLine($"[ERROR] Unhandled domain exception: {(e.ExceptionObject as Exception)?.Message}");
             };
 
             try
@@ -63,8 +60,7 @@ namespace PatronMonitoringAgent.Tray
             }
             catch (Exception ex)
             {
-                var logger = provider.GetService<ILoggerService>();
-                logger?.Error("Fatal error in tray application", ex);
+                Console.WriteLine($"[FATAL] Fatal error in tray application: {ex.Message}");
                 MessageBox.Show($"Kritická chyba: {ex.Message}", "Patron Monitoring Agent",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -110,8 +106,9 @@ namespace PatronMonitoringAgent.Tray
         {
             ServiceCollection services = new ServiceCollection();
 
-            // Logger
-            services.AddSingleton<ILoggerService, SerilogLoggerService>();
+            // Logger - použij NullLoggerService místo SerilogLoggerService
+            // Tray nepotřebuje logovat do souborů a vyhneme se problémům s oprávněními
+            services.AddSingleton<ILoggerService, NullLoggerService>();
 
             // Session provider pro získávání informací o aktuální session
             services.AddSingleton<ISessionProvider, SessionMonitor>();

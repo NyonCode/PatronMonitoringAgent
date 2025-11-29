@@ -1,10 +1,12 @@
-﻿using System;
+﻿// PatronMonitoringAgent/Services/RemoteCommandHandler.cs
+
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Management;
 using System.Net;
+using System.Net.Http;
 using System.ServiceProcess;
 using System.Text;
 using System.Threading;
@@ -13,15 +15,54 @@ using PatronMonitoringAgent.Common;
 
 namespace PatronMonitoringAgent.Services
 {
+    /// <summary>
+    /// Handler pro vzdálené příkazy z API serveru.
+    /// Implementuje vzdálenou správu endpointů s bezpečnostními omezeními.
+    /// </summary>
     public class RemoteCommandHandler : IRemoteCommandHandler
     {
         private readonly ILoggerService _logger;
         private readonly IUpdateService _updateService;
+        private readonly IConfigurationProvider _config;
+
+        // Adresáře kam je povoleno stahovat/zapisovat
+        private static readonly string SafeDownloadDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "PatronMonitoringAgent", "Downloads");
+
+        private static readonly string SafeScriptDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "PatronMonitoringAgent", "Scripts");
+
+        // Whitelistované domény pro stahování
+        private static readonly string[] TrustedDomains = {
+            "patronmonitoring.cz",
+            "nyoncode.cz"
+        };
 
         public RemoteCommandHandler(ILoggerService logger, IUpdateService updateService)
         {
             _logger = logger;
             _updateService = updateService;
+
+            // Vytvoř bezpečné adresáře
+            EnsureDirectoryExists(SafeDownloadDir);
+            EnsureDirectoryExists(SafeScriptDir);
+        }
+
+        private void EnsureDirectoryExists(string path)
+        {
+            try
+            {
+                if (!Directory.Exists(path))
+                {
+                    Directory.CreateDirectory(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"Cannot create directory {path}: {ex.Message}");
+            }
         }
 
         public async Task HandleCommandsAsync(IEnumerable<RemoteCommand> commands, CancellationToken ct = default)
@@ -35,11 +76,13 @@ namespace PatronMonitoringAgent.Services
 
             foreach (var cmd in commands)
             {
+                if (ct.IsCancellationRequested) break;
+
                 try
                 {
-                    _logger.Info($"Processing remote command: Type={cmd.Type}, Command={cmd.Command ?? "N/A"}");
+                    _logger.Info($"Processing remote command: Type={cmd.Type}, Command={TruncateForLog(cmd.Command)}");
 
-                    switch (cmd.Type?.ToLower())
+                    switch (cmd.Type?.ToLowerInvariant())
                     {
                         case "restart":
                             await HandleRestartAsync(cmd);
@@ -126,38 +169,72 @@ namespace PatronMonitoringAgent.Services
                     _logger.Error($"Error executing remote command '{cmd.Type}': {ex.Message}", ex);
                 }
             }
+        }
 
-            await Task.CompletedTask;
+        private string TruncateForLog(string value, int maxLength = 100)
+        {
+            if (string.IsNullOrEmpty(value)) return "N/A";
+            return value.Length <= maxLength ? value : value.Substring(0, maxLength) + "...";
         }
 
         #region System Commands
 
-        private async Task HandleRestartAsync(RemoteCommand cmd)
+        private Task HandleRestartAsync(RemoteCommand cmd)
         {
             _logger.Info("Remote restart requested.");
 
-            int delay = 10; // default 10 seconds
+            int delay = 30;
             if (!string.IsNullOrEmpty(cmd.Command) && int.TryParse(cmd.Command, out int parsedDelay))
             {
-                delay = parsedDelay;
+                delay = Math.Max(10, parsedDelay);
             }
 
-            Process.Start("shutdown", $"/r /t {delay}");
-            await Task.CompletedTask;
+            ExecuteSystemCommand("shutdown.exe", $"/r /t {delay} /c \"Patron Monitoring Agent: Scheduled restart\"");
+            return Task.CompletedTask;
         }
 
-        private async Task HandleShutdownAsync(RemoteCommand cmd)
+        private Task HandleShutdownAsync(RemoteCommand cmd)
         {
             _logger.Info("Remote shutdown requested.");
 
-            int delay = 10; // default 10 seconds
+            int delay = 30;
             if (!string.IsNullOrEmpty(cmd.Command) && int.TryParse(cmd.Command, out int parsedDelay))
             {
-                delay = parsedDelay;
+                delay = Math.Max(10, parsedDelay);
             }
 
-            Process.Start("shutdown", $"/s /t {delay}");
-            await Task.CompletedTask;
+            ExecuteSystemCommand("shutdown.exe", $"/s /t {delay} /c \"Patron Monitoring Agent: Scheduled shutdown\"");
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Spustí systémový příkaz z System32 adresáře.
+        /// </summary>
+        private void ExecuteSystemCommand(string executable, string arguments)
+        {
+            try
+            {
+                var fullPath = Path.Combine(Environment.SystemDirectory, executable);
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = fullPath,
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false
+                };
+
+                using (var process = Process.Start(startInfo))
+                {
+                    process?.WaitForExit(5000);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Failed to execute {executable}: {ex.Message}", ex);
+            }
         }
 
         #endregion
@@ -172,40 +249,16 @@ namespace PatronMonitoringAgent.Services
                 return;
             }
 
-            _logger.Info($"Remote exec: {cmd.Command}");
+            _logger.Info($"Remote exec: {TruncateForLog(cmd.Command)}");
 
             try
             {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "cmd.exe",
-                        Arguments = $"/c {cmd.Command}",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    }
-                };
+                var result = await ExecuteCommandAsync(
+                    Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                    $"/c {cmd.Command}",
+                    TimeSpan.FromSeconds(60));
 
-                process.Start();
-
-                // Přečteme output
-                string output = await process.StandardOutput.ReadToEndAsync();
-                string error = await process.StandardError.ReadToEndAsync();
-
-                process.WaitForExit(30000); // max 30s
-
-                if (!string.IsNullOrWhiteSpace(output))
-                {
-                    _logger.Info($"Command output: {output.Substring(0, Math.Min(output.Length, 500))}");
-                }
-
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    _logger.Warning($"Command error: {error.Substring(0, Math.Min(error.Length, 500))}");
-                }
+                LogCommandResult(result);
             }
             catch (Exception ex)
             {
@@ -221,39 +274,19 @@ namespace PatronMonitoringAgent.Services
                 return;
             }
 
-            _logger.Info($"Remote PowerShell: {cmd.Command}");
+            _logger.Info($"Remote PowerShell: {TruncateForLog(cmd.Command)}");
 
             try
             {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = $"-ExecutionPolicy Bypass -NoProfile -Command \"{cmd.Command}\"",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    }
-                };
+                // Najdi PowerShell - preferuj pwsh.exe (PowerShell Core), fallback na powershell.exe
+                string psPath = FindPowerShellPath();
 
-                process.Start();
+                var result = await ExecuteCommandAsync(
+                    psPath,
+                    $"-ExecutionPolicy Bypass -NoProfile -NonInteractive -Command \"{EscapePowerShellCommand(cmd.Command)}\"",
+                    TimeSpan.FromSeconds(120));
 
-                string output = await process.StandardOutput.ReadToEndAsync();
-                string error = await process.StandardError.ReadToEndAsync();
-
-                process.WaitForExit(60000); // max 60s
-
-                if (!string.IsNullOrWhiteSpace(output))
-                {
-                    _logger.Info($"PowerShell output: {output.Substring(0, Math.Min(output.Length, 500))}");
-                }
-
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    _logger.Warning($"PowerShell error: {error.Substring(0, Math.Min(error.Length, 500))}");
-                }
+                LogCommandResult(result);
             }
             catch (Exception ex)
             {
@@ -269,69 +302,168 @@ namespace PatronMonitoringAgent.Services
                 return;
             }
 
-            _logger.Info($"Remote script download from: {cmd.Url}");
+            // Validace URL
+            if (!IsUrlFromTrustedDomain(cmd.Url))
+            {
+                _logger.Error($"Script URL not from trusted domain: {cmd.Url}");
+                return;
+            }
+
+            _logger.Info($"Remote script from: {cmd.Url}");
+
+            string scriptFile = null;
 
             try
             {
-                string tempFile = Path.Combine(Path.GetTempPath(), $"script_{Guid.NewGuid()}.ps1");
+                // Stáhni skript do bezpečného adresáře
+                var fileName = $"script_{DateTime.Now:yyyyMMddHHmmss}_{Guid.NewGuid():N}.ps1";
+                scriptFile = Path.Combine(SafeScriptDir, fileName);
 
-                using (var client = new WebClient())
+                await DownloadFileAsync(cmd.Url, scriptFile);
+
+                if (!File.Exists(scriptFile))
                 {
-                    await client.DownloadFileTaskAsync(new Uri(cmd.Url), tempFile);
+                    _logger.Error("Script download failed");
+                    return;
                 }
 
-                _logger.Info($"Script downloaded to: {tempFile}");
+                _logger.Info($"Script downloaded to: {scriptFile}");
 
-                // Spustíme PowerShell script
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = $"-ExecutionPolicy Bypass -NoProfile -File \"{tempFile}\"",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    }
-                };
+                // Spusť skript
+                string psPath = FindPowerShellPath();
 
-                process.Start();
+                var result = await ExecuteCommandAsync(
+                    psPath,
+                    $"-ExecutionPolicy Bypass -NoProfile -NonInteractive -File \"{scriptFile}\"",
+                    TimeSpan.FromMinutes(5));
 
-                string output = await process.StandardOutput.ReadToEndAsync();
-                string error = await process.StandardError.ReadToEndAsync();
-
-                process.WaitForExit(120000); // max 2 min
-
-                if (!string.IsNullOrWhiteSpace(output))
-                {
-                    _logger.Info($"Script output: {output.Substring(0, Math.Min(output.Length, 500))}");
-                }
-
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    _logger.Warning($"Script error: {error.Substring(0, Math.Min(error.Length, 500))}");
-                }
-
-                // Smažeme dočasný soubor
-                try { File.Delete(tempFile); } catch { }
+                LogCommandResult(result);
             }
             catch (Exception ex)
             {
                 _logger.Error($"Script execution failed: {ex.Message}", ex);
             }
+            finally
+            {
+                // Cleanup
+                TryDeleteFile(scriptFile);
+            }
+        }
+
+        private string FindPowerShellPath()
+        {
+            // PowerShell Core (pwsh.exe)
+            var pwshPaths = new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "6", "pwsh.exe"),
+            };
+
+            foreach (var path in pwshPaths)
+            {
+                if (File.Exists(path)) return path;
+            }
+
+            // Windows PowerShell (fallback)
+            return Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        }
+
+        private string EscapePowerShellCommand(string command)
+        {
+            // Escape double quotes pro PowerShell
+            return command.Replace("\"", "`\"");
+        }
+
+        private async Task<CommandExecutionResult> ExecuteCommandAsync(string fileName, string arguments, TimeSpan timeout)
+        {
+            var result = new CommandExecutionResult();
+
+            using (var process = new Process())
+            {
+                process.StartInfo = new ProcessStartInfo
+                {
+                    FileName = fileName,
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+
+                var outputBuilder = new StringBuilder();
+                var errorBuilder = new StringBuilder();
+
+                process.OutputDataReceived += (s, e) =>
+                {
+                    if (e.Data != null) outputBuilder.AppendLine(e.Data);
+                };
+
+                process.ErrorDataReceived += (s, e) =>
+                {
+                    if (e.Data != null) errorBuilder.AppendLine(e.Data);
+                };
+
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+
+                var completed = await Task.Run(() => process.WaitForExit((int)timeout.TotalMilliseconds));
+
+                if (!completed)
+                {
+                    try { process.Kill(); } catch { }
+                    result.TimedOut = true;
+                }
+
+                result.Output = outputBuilder.ToString();
+                result.Error = errorBuilder.ToString();
+                result.ExitCode = completed ? process.ExitCode : -1;
+            }
+
+            return result;
+        }
+
+        private void LogCommandResult(CommandExecutionResult result)
+        {
+            if (result.TimedOut)
+            {
+                _logger.Warning("Command timed out");
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.Output))
+            {
+                _logger.Info($"Command output: {TruncateForLog(result.Output, 500)}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(result.Error))
+            {
+                _logger.Warning($"Command error: {TruncateForLog(result.Error, 500)}");
+            }
+
+            _logger.Debug($"Command exit code: {result.ExitCode}");
+        }
+
+        private class CommandExecutionResult
+        {
+            public string Output { get; set; }
+            public string Error { get; set; }
+            public int ExitCode { get; set; }
+            public bool TimedOut { get; set; }
         }
 
         #endregion
 
         #region Service Management
 
-        private async Task HandleServiceRestartAsync(RemoteCommand cmd)
+        private Task HandleServiceRestartAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Service restart command received but Command (service name) is empty");
-                return;
+                _logger.Warning("Service restart command received but service name is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Restarting service: {cmd.Command}");
@@ -340,14 +472,17 @@ namespace PatronMonitoringAgent.Services
             {
                 using (var sc = new ServiceController(cmd.Command))
                 {
-                    if (sc.Status != ServiceControllerStatus.Stopped && sc.Status != ServiceControllerStatus.StopPending)
+                    var timeout = TimeSpan.FromSeconds(30);
+
+                    if (sc.Status != ServiceControllerStatus.Stopped &&
+                        sc.Status != ServiceControllerStatus.StopPending)
                     {
                         sc.Stop();
-                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                        sc.WaitForStatus(ServiceControllerStatus.Stopped, timeout);
                     }
 
                     sc.Start();
-                    sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+                    sc.WaitForStatus(ServiceControllerStatus.Running, timeout);
 
                     _logger.Info($"Service {cmd.Command} restarted successfully");
                 }
@@ -357,15 +492,15 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to restart service {cmd.Command}: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
-        private async Task HandleServiceStopAsync(RemoteCommand cmd)
+        private Task HandleServiceStopAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Service stop command received but Command (service name) is empty");
-                return;
+                _logger.Warning("Service stop command received but service name is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Stopping service: {cmd.Command}");
@@ -391,15 +526,15 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to stop service {cmd.Command}: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
-        private async Task HandleServiceStartAsync(RemoteCommand cmd)
+        private Task HandleServiceStartAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Service start command received but Command (service name) is empty");
-                return;
+                _logger.Warning("Service start command received but service name is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Starting service: {cmd.Command}");
@@ -425,47 +560,56 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to start service {cmd.Command}: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
         #endregion
 
         #region Process Management
 
-        private async Task HandleKillProcessAsync(RemoteCommand cmd)
+        private Task HandleKillProcessAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Kill process command received but Command (process name or PID) is empty");
-                return;
+                _logger.Warning("Kill process command received but process name/PID is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Killing process: {cmd.Command}");
 
             try
             {
-                // Try as PID first
                 if (int.TryParse(cmd.Command, out int pid))
                 {
-                    var process = Process.GetProcessById(pid);
-                    process.Kill();
-                    _logger.Info($"Killed process with PID {pid}");
+                    // Kill by PID
+                    using (var process = Process.GetProcessById(pid))
+                    {
+                        process.Kill();
+                        _logger.Info($"Killed process with PID {pid}");
+                    }
                 }
                 else
                 {
-                    // Try as process name
+                    // Kill by name
                     var processes = Process.GetProcessesByName(cmd.Command);
 
                     if (processes.Length == 0)
                     {
                         _logger.Warning($"No processes found with name: {cmd.Command}");
-                        return;
+                        return Task.CompletedTask;
                     }
 
                     foreach (var proc in processes)
                     {
-                        proc.Kill();
-                        _logger.Info($"Killed process: {proc.ProcessName} (PID: {proc.Id})");
+                        try
+                        {
+                            proc.Kill();
+                            _logger.Info($"Killed process: {proc.ProcessName} (PID: {proc.Id})");
+                        }
+                        finally
+                        {
+                            proc.Dispose();
+                        }
                     }
                 }
             }
@@ -474,60 +618,65 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to kill process {cmd.Command}: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
-        private async Task HandleGetProcessesAsync(RemoteCommand cmd)
+        private Task HandleGetProcessesAsync(RemoteCommand cmd)
         {
             _logger.Info("Getting process list");
 
             try
             {
                 var processes = Process.GetProcesses()
-                    .OrderByDescending(p => p.WorkingSet64)
-                    .Take(50)
-                    .Select(p => new
+                    .Select(p =>
                     {
-                        Name = p.ProcessName,
-                        PID = p.Id,
-                        MemoryMB = p.WorkingSet64 / (1024 * 1024),
-                        StartTime = GetProcessStartTime(p)
+                        try
+                        {
+                            return new
+                            {
+                                Name = p.ProcessName,
+                                PID = p.Id,
+                                MemoryMB = p.WorkingSet64 / (1024 * 1024),
+                                Process = p
+                            };
+                        }
+                        catch
+                        {
+                            p.Dispose();
+                            return null;
+                        }
                     })
+                    .Where(p => p != null)
+                    .OrderByDescending(p => p.MemoryMB)
+                    .Take(50)
                     .ToList();
 
-                // Log first 10 for visibility
                 foreach (var proc in processes.Take(10))
                 {
                     _logger.Info($"Process: {proc.Name} (PID: {proc.PID}, Memory: {proc.MemoryMB}MB)");
                 }
 
                 _logger.Info($"Total top 50 processes logged");
+
+                // Cleanup
+                foreach (var proc in processes)
+                {
+                    proc.Process.Dispose();
+                }
             }
             catch (Exception ex)
             {
                 _logger.Error($"Failed to get processes: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
-        }
-
-        private string GetProcessStartTime(Process proc)
-        {
-            try
-            {
-                return proc.StartTime.ToString("yyyy-MM-dd HH:mm:ss");
-            }
-            catch
-            {
-                return "N/A";
-            }
+            return Task.CompletedTask;
         }
 
         #endregion
 
         #region Service Enumeration
 
-        private async Task HandleGetServicesAsync(RemoteCommand cmd)
+        private Task HandleGetServicesAsync(RemoteCommand cmd)
         {
             _logger.Info("Getting service list");
 
@@ -543,10 +692,9 @@ namespace PatronMonitoringAgent.Services
                     })
                     .ToList();
 
-                // Log first 20 for visibility
                 foreach (var svc in services.Take(20))
                 {
-                    _logger.Info($"Service: {svc.DisplayName} ({svc.Name}) - Status: {svc.Status}");
+                    _logger.Info($"Service: {svc.DisplayName} ({svc.Name}) - {svc.Status}");
                 }
 
                 _logger.Info($"Total {services.Count} services available");
@@ -556,7 +704,7 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to get services: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
         #endregion
@@ -571,17 +719,24 @@ namespace PatronMonitoringAgent.Services
                 return;
             }
 
-            string destination = cmd.Command ?? Path.Combine(Path.GetTempPath(), Path.GetFileName(cmd.Url));
+            // Určení cílové cesty
+            string destination;
+            if (!string.IsNullOrWhiteSpace(cmd.Command))
+            {
+                destination = cmd.Command;
+            }
+            else
+            {
+                // Bezpečná cesta
+                var fileName = GetSafeFileName(cmd.Url);
+                destination = Path.Combine(SafeDownloadDir, fileName);
+            }
 
             _logger.Info($"Downloading file from {cmd.Url} to {destination}");
 
             try
             {
-                using (var client = new WebClient())
-                {
-                    await client.DownloadFileTaskAsync(new Uri(cmd.Url), destination);
-                }
-
+                await DownloadFileAsync(cmd.Url, destination);
                 _logger.Info($"File downloaded successfully to: {destination}");
             }
             catch (Exception ex)
@@ -590,12 +745,12 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        private async Task HandleGetFileAsync(RemoteCommand cmd)
+        private Task HandleGetFileAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Get file command received but Command (file path) is empty");
-                return;
+                _logger.Warning("Get file command received but file path is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Reading file: {cmd.Command}");
@@ -605,28 +760,35 @@ namespace PatronMonitoringAgent.Services
                 if (!File.Exists(cmd.Command))
                 {
                     _logger.Warning($"File not found: {cmd.Command}");
-                    return;
+                    return Task.CompletedTask;
                 }
 
-                // .NET Framework 4.7.2 nemá ReadAllTextAsync
-                string content = await Task.Run(() => File.ReadAllText(cmd.Command));
+                var fileInfo = new FileInfo(cmd.Command);
 
-                // Log only first 500 chars
-                int maxLength = Math.Min(content.Length, 500);
-                _logger.Info($"File content ({content.Length} chars): {content.Substring(0, maxLength)}");
+                // Omezení velikosti pro čtení
+                if (fileInfo.Length > 10 * 1024 * 1024) // 10MB
+                {
+                    _logger.Warning($"File too large to read: {fileInfo.Length} bytes");
+                    return Task.CompletedTask;
+                }
+
+                string content = File.ReadAllText(cmd.Command);
+                _logger.Info($"File content ({content.Length} chars): {TruncateForLog(content, 500)}");
             }
             catch (Exception ex)
             {
                 _logger.Error($"Failed to read file: {ex.Message}", ex);
             }
+
+            return Task.CompletedTask;
         }
 
-        private async Task HandleDeleteFileAsync(RemoteCommand cmd)
+        private Task HandleDeleteFileAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Delete file command received but Command (file path) is empty");
-                return;
+                _logger.Warning("Delete file command received but file path is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Deleting file: {cmd.Command}");
@@ -648,39 +810,59 @@ namespace PatronMonitoringAgent.Services
                 _logger.Error($"Failed to delete file: {ex.Message}", ex);
             }
 
-            await Task.CompletedTask;
+            return Task.CompletedTask;
         }
 
-        private async Task HandleCreateFileAsync(RemoteCommand cmd)
+        private Task HandleCreateFileAsync(RemoteCommand cmd)
         {
             if (string.IsNullOrWhiteSpace(cmd.Command))
             {
-                _logger.Warning("Create file command received but Command (file path) is empty");
-                return;
+                _logger.Warning("Create file command received but file path is empty");
+                return Task.CompletedTask;
             }
 
             if (string.IsNullOrWhiteSpace(cmd.Url))
             {
-                _logger.Warning("Create file command received but Url (file content) is empty");
-                return;
+                _logger.Warning("Create file command received but content (Url) is empty");
+                return Task.CompletedTask;
             }
 
             _logger.Info($"Creating file: {cmd.Command}");
 
             try
             {
+                // Vytvoř adresář pokud neexistuje
+                var directory = Path.GetDirectoryName(cmd.Command);
+                if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
                 // cmd.Url obsahuje obsah souboru (Base64 encoded)
                 byte[] content = Convert.FromBase64String(cmd.Url);
-
-                // .NET Framework 4.7.2 nemá WriteAllBytesAsync, použijeme synchronní verzi
-                await Task.Run(() => File.WriteAllBytes(cmd.Command, content));
+                File.WriteAllBytes(cmd.Command, content);
 
                 _logger.Info($"File created: {cmd.Command} ({content.Length} bytes)");
+            }
+            catch (FormatException)
+            {
+                // Není Base64, zkus jako plain text
+                try
+                {
+                    File.WriteAllText(cmd.Command, cmd.Url);
+                    _logger.Info($"File created as text: {cmd.Command}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"Failed to create file: {ex.Message}", ex);
+                }
             }
             catch (Exception ex)
             {
                 _logger.Error($"Failed to create file: {ex.Message}", ex);
             }
+
+            return Task.CompletedTask;
         }
 
         #endregion
@@ -697,6 +879,102 @@ namespace PatronMonitoringAgent.Services
 
             _logger.Info($"Remote update: {cmd.Url}");
             await _updateService.DownloadAndInstallAsync(cmd.Url);
+        }
+
+        #endregion
+
+        #region Helper Methods
+
+        private bool IsUrlFromTrustedDomain(string url)
+        {
+            try
+            {
+                var uri = new Uri(url);
+
+                // Preferuj HTTPS, ale povol i HTTP pro lokální testování
+                if (uri.Scheme != "https" && uri.Scheme != "http")
+                {
+                    return false;
+                }
+
+                foreach (var domain in TrustedDomains)
+                {
+                    if (uri.Host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+                        uri.Host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+
+                // Povol i localhost pro testování
+                if (uri.Host == "localhost" || uri.Host == "127.0.0.1")
+                {
+                    return true;
+                }
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task DownloadFileAsync(string url, string destination)
+        {
+            // Vytvoř adresář pokud neexistuje
+            var directory = Path.GetDirectoryName(destination);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+
+            using (var client = new WebClient())
+            {
+                await client.DownloadFileTaskAsync(new Uri(url), destination);
+            }
+        }
+
+        private string GetSafeFileName(string url)
+        {
+            try
+            {
+                var uri = new Uri(url);
+                var fileName = Path.GetFileName(uri.LocalPath);
+
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    fileName = $"download_{DateTime.Now:yyyyMMddHHmmss}";
+                }
+
+                // Odstraň neplatné znaky
+                foreach (var c in Path.GetInvalidFileNameChars())
+                {
+                    fileName = fileName.Replace(c, '_');
+                }
+
+                return fileName;
+            }
+            catch
+            {
+                return $"download_{DateTime.Now:yyyyMMddHHmmss}";
+            }
+        }
+
+        private void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch { }
         }
 
         #endregion

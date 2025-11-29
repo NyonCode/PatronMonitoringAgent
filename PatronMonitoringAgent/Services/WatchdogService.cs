@@ -1,7 +1,7 @@
 ﻿using PatronMonitoringAgent.Common;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -20,11 +20,19 @@ namespace PatronMonitoringAgent.Services
     public class WatchdogService : IWatchdogService
     {
         private readonly ILoggerService _logger;
-        private readonly string _agentHeartbeatFile = "watchdog_heartbeat.txt";
+        private readonly string _agentHeartbeatFile;
         private readonly TimeSpan _maxSilence = TimeSpan.FromMinutes(5);
         private readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(30);
+        private readonly TimeSpan _trayStartWaitTime = TimeSpan.FromSeconds(15);
+        private readonly TimeSpan _trayVerifyWaitTime = TimeSpan.FromSeconds(3);
+        private readonly string _trayExeName;
+        private readonly string _baseDirectory;
+
         private CancellationTokenSource _cts;
         private Task _watchdogLoop;
+
+        // Cache pro tray path - neměnné za běhu
+        private readonly Lazy<string> _trayPath;
 
         public bool IsRunning { get; private set; }
 
@@ -78,9 +86,6 @@ namespace PatronMonitoringAgent.Services
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
-
-        [DllImport("kernel32.dll")]
-        private static extern uint WTSGetActiveConsoleSessionId();
 
         [StructLayout(LayoutKind.Sequential)]
         private struct WTS_SESSION_INFO
@@ -141,7 +146,6 @@ namespace PatronMonitoringAgent.Services
         private const int SecurityImpersonation = 2;
         private const int TokenPrimary = 1;
         private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
-        private const uint CREATE_NO_WINDOW = 0x08000000;
         private const int STARTF_USESHOWWINDOW = 0x00000001;
         private const short SW_SHOW = 5;
 
@@ -150,23 +154,30 @@ namespace PatronMonitoringAgent.Services
         public WatchdogService(ILoggerService logger)
         {
             _logger = logger;
+            _baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            _agentHeartbeatFile = Path.Combine(_baseDirectory, "watchdog_heartbeat.txt");
+            _trayExeName = "PatronMonitoringAgent.Tray";
+            _trayPath = new Lazy<string>(() => Path.Combine(_baseDirectory, $"{_trayExeName}.exe"));
         }
 
-        /// <summary>
-        /// Volat z hlavní služby pro signalizaci že je naživu
-        /// </summary>
         public void ReportAgentAlive()
         {
-            try { File.WriteAllText(_agentHeartbeatFile, DateTime.UtcNow.ToString("o")); }
-            catch (Exception ex) { _logger.Error("Watchdog: Cannot write agent heartbeat.", ex); }
+            try
+            {
+                File.WriteAllText(_agentHeartbeatFile, DateTime.UtcNow.ToString("o"));
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Watchdog: Cannot write agent heartbeat.", ex);
+            }
         }
 
-        /// <summary>
-        /// Volat z tray aplikace pro signalizaci že je naživu
-        /// </summary>
         public static void ReportTrayAlive()
         {
-            try { File.WriteAllText("tray_heartbeat.txt", DateTime.UtcNow.ToString("o")); }
+            try
+            {
+                File.WriteAllText("tray_heartbeat.txt", DateTime.UtcNow.ToString("o"));
+            }
             catch { /* ignore */ }
         }
 
@@ -175,7 +186,7 @@ namespace PatronMonitoringAgent.Services
             if (IsRunning) return;
 
             _cts = new CancellationTokenSource();
-            _watchdogLoop = Task.Run(() => Loop(_cts.Token));
+            _watchdogLoop = LoopAsync(_cts.Token);
             IsRunning = true;
             _logger.Info("Watchdog started.");
         }
@@ -190,31 +201,29 @@ namespace PatronMonitoringAgent.Services
                 _watchdogLoop?.Wait(TimeSpan.FromSeconds(10));
             }
             catch (AggregateException) { }
+
             IsRunning = false;
             _logger.Info("Watchdog stopped.");
         }
 
-        private async Task Loop(CancellationToken token)
+        private async Task LoopAsync(CancellationToken token)
         {
             // Počkáme chvíli po startu služby
-            await Task.Delay(TimeSpan.FromSeconds(60), token);
+            await Task.Delay(TimeSpan.FromSeconds(20), token).ConfigureAwait(false);
 
             while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    // --- AGENT kontrola ---
-                    DateTime lastAgent = ReadTimestamp(_agentHeartbeatFile);
-                    var now = DateTime.UtcNow;
-                    if (lastAgent == DateTime.MinValue || now - lastAgent > _maxSilence)
-                    {
-                        _logger.Error($"Watchdog: No agent heartbeat for {(now - lastAgent).TotalMinutes:F1} min! Restarting agent service.");
-                        LogIncident(now, lastAgent, "agent");
-                        RestartService("PatronMonitoringAgent");
-                    }
+                    // Paralelní kontrola agent heartbeatu a tray aplikací
+                    var agentTask = CheckAgentHeartbeatAsync(token);
+                    var trayTask = CheckAndRestartTrayApplicationsAsync(token);
 
-                    // --- TRAY kontrola ---
-                    CheckAndRestartTrayApplications();
+                    await Task.WhenAll(agentTask, trayTask).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception ex)
                 {
@@ -223,24 +232,33 @@ namespace PatronMonitoringAgent.Services
 
                 try
                 {
-                    await Task.Delay(_checkInterval, token);
+                    await Task.Delay(_checkInterval, token).ConfigureAwait(false);
                 }
-                catch (TaskCanceledException)
+                catch (OperationCanceledException)
                 {
                     break;
                 }
             }
         }
 
-        /// <summary>
-        /// Zkontroluje a restartuje tray aplikace pro všechny přihlášené uživatele
-        /// </summary>
-        private void CheckAndRestartTrayApplications()
+        private async Task CheckAgentHeartbeatAsync(CancellationToken token)
+        {
+            var lastAgent = await Task.Run(() => ReadTimestamp(_agentHeartbeatFile), token).ConfigureAwait(false);
+            var now = DateTime.UtcNow;
+
+            if (lastAgent == DateTime.MinValue || now - lastAgent > _maxSilence)
+            {
+                _logger.Error($"Watchdog: No agent heartbeat for {(now - lastAgent).TotalMinutes:F1} min! Restarting agent service.");
+                await Task.Run(() => LogIncident(now, lastAgent, "agent"), token).ConfigureAwait(false);
+                await RestartServiceAsync("PatronMonitoringAgent", token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task CheckAndRestartTrayApplicationsAsync(CancellationToken token)
         {
             try
             {
-                // Získá všechny aktivní uživatelské session
-                var activeSessions = GetActiveUserSessions();
+                var activeSessions = await Task.Run(GetActiveUserSessions, token).ConfigureAwait(false);
 
                 if (activeSessions.Count == 0)
                 {
@@ -248,45 +266,13 @@ namespace PatronMonitoringAgent.Services
                     return;
                 }
 
-                foreach (var session in activeSessions)
-                {
-                    // Zkontroluj jestli tray proces běží pro tento session
-                    bool trayRunning = IsTrayRunningForSession(session.SessionId);
-
-                    if (!trayRunning)
-                    {
-                        // Přidej delay před pokusem o start - možná se tray ještě startuje
-                        _logger.Warning($"Watchdog: Tray not detected for session {session.SessionId}. Waiting 5s before restart attempt...");
-                        Thread.Sleep(5000);
-
-                        // Zkontroluj znovu
-                        trayRunning = IsTrayRunningForSession(session.SessionId);
-                        if (trayRunning)
-                        {
-                            _logger.Info($"Watchdog: Tray now running for session {session.SessionId} after wait.");
-                            continue;
-                        }
-
-                        _logger.Warning($"Watchdog: Starting tray for session {session.SessionId} (user: {session.Username})");
-                        LogIncident(DateTime.UtcNow, DateTime.MinValue, $"tray-session-{session.SessionId}");
-                        StartTrayInUserSession(session.SessionId);
-
-                        // Počkej a ověř že se spustila
-                        Thread.Sleep(3000);
-                        if (IsTrayRunningForSession(session.SessionId))
-                        {
-                            _logger.Info($"Watchdog: Tray successfully started for session {session.SessionId}");
-                        }
-                        else
-                        {
-                            _logger.Error($"Watchdog: Tray failed to start for session {session.SessionId}");
-                        }
-                    }
-                    else
-                    {
-                        _logger.Debug($"Watchdog: Tray is running for session {session.SessionId} (user: {session.Username})");
-                    }
-                }
+                // Paralelní zpracování všech session
+                var tasks = activeSessions.Select(session => ProcessSessionAsync(session, token));
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -294,9 +280,59 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        /// <summary>
-        /// Získá seznam aktivních uživatelských session pomocí WTS API
-        /// </summary>
+        private async Task ProcessSessionAsync(UserSession session, CancellationToken token)
+        {
+            try
+            {
+                bool trayRunning = IsTrayRunningForSession(session.SessionId);
+
+                if (trayRunning)
+                {
+                    _logger.Debug($"Watchdog: Tray is running for session {session.SessionId} (user: {session.Username})");
+                    return;
+                }
+
+                // Tray neběží - počkáme a zkusíme znovu
+                _logger.Warning($"Watchdog: Tray not detected for session {session.SessionId}. Waiting before restart attempt...");
+
+                await Task.Delay(_trayStartWaitTime, token).ConfigureAwait(false);
+
+                if (IsTrayRunningForSession(session.SessionId))
+                {
+                    _logger.Info($"Watchdog: Tray now running for session {session.SessionId} after wait.");
+                    return;
+                }
+
+                // Stále neběží - spustíme
+                _logger.Warning($"Watchdog: Starting tray for session {session.SessionId} (user: {session.Username})");
+
+                await Task.Run(() => LogIncident(DateTime.UtcNow, DateTime.MinValue, $"tray-session-{session.SessionId}"), token)
+                    .ConfigureAwait(false);
+
+                await Task.Run(() => StartTrayInUserSession(session.SessionId), token).ConfigureAwait(false);
+
+                // Ověření
+                await Task.Delay(_trayVerifyWaitTime, token).ConfigureAwait(false);
+
+                if (IsTrayRunningForSession(session.SessionId))
+                {
+                    _logger.Info($"Watchdog: Tray successfully started for session {session.SessionId}");
+                }
+                else
+                {
+                    _logger.Error($"Watchdog: Tray failed to start for session {session.SessionId}");
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Watchdog: Error processing session {session.SessionId}.", ex);
+            }
+        }
+
         private List<UserSession> GetActiveUserSessions()
         {
             var sessions = new List<UserSession>();
@@ -305,7 +341,6 @@ namespace PatronMonitoringAgent.Services
 
             try
             {
-                // Enumerate všechny session na tomto serveru (null = lokální)
                 if (WTSEnumerateSessions(IntPtr.Zero, 0, 1, ref pSessionInfo, ref sessionCount))
                 {
                     int dataSize = Marshal.SizeOf(typeof(WTS_SESSION_INFO));
@@ -315,7 +350,6 @@ namespace PatronMonitoringAgent.Services
                     {
                         var sessionInfo = (WTS_SESSION_INFO)Marshal.PtrToStructure(current, typeof(WTS_SESSION_INFO));
 
-                        // Pouze aktivní session (přihlášený uživatel)
                         if (sessionInfo.State == WTS_CONNECTSTATE_CLASS.WTSActive && sessionInfo.SessionId != 0)
                         {
                             string username = GetSessionUsername(sessionInfo.SessionId);
@@ -341,15 +375,13 @@ namespace PatronMonitoringAgent.Services
                 {
                     int error = Marshal.GetLastWin32Error();
                     _logger.Warning($"Watchdog: WTSEnumerateSessions failed with error {error}");
-
-                    // Fallback na explorer process detection
-                    sessions = GetActiveSessionsViaExplorer();
+                    return GetActiveSessionsViaExplorer();
                 }
             }
             catch (Exception ex)
             {
                 _logger.Error("Watchdog: Error enumerating sessions.", ex);
-                sessions = GetActiveSessionsViaExplorer();
+                return GetActiveSessionsViaExplorer();
             }
             finally
             {
@@ -362,34 +394,30 @@ namespace PatronMonitoringAgent.Services
             return sessions;
         }
 
-        /// <summary>
-        /// Fallback metoda - získá aktivní session podle explorer procesů
-        /// </summary>
         private List<UserSession> GetActiveSessionsViaExplorer()
         {
             var sessions = new List<UserSession>();
+            var seenSessionIds = new HashSet<int>();
 
             try
             {
-                var explorerProcesses = Process.GetProcessesByName("explorer");
-
-                foreach (var proc in explorerProcesses)
+                foreach (var proc in Process.GetProcessesByName("explorer"))
                 {
                     try
                     {
                         int sessionId = proc.SessionId;
-                        if (sessionId == 0) continue;
+                        if (sessionId == 0 || seenSessionIds.Contains(sessionId))
+                            continue;
 
                         string owner = GetProcessOwner(proc.Id);
-                        if (string.IsNullOrEmpty(owner)) continue;
-
-                        if (!sessions.Any(s => s.SessionId == sessionId))
+                        if (!string.IsNullOrEmpty(owner))
                         {
                             sessions.Add(new UserSession
                             {
                                 SessionId = sessionId,
                                 Username = owner
                             });
+                            seenSessionIds.Add(sessionId);
                         }
                     }
                     catch { }
@@ -407,67 +435,12 @@ namespace PatronMonitoringAgent.Services
             return sessions;
         }
 
-        /// <summary>
-        /// Získá uživatelské jméno pro session pomocí WMI
-        /// </summary>
         private string GetSessionUsername(uint sessionId)
         {
+            // Přímá metoda přes explorer proces - rychlejší a spolehlivější
             try
             {
-                using (var searcher = new ManagementObjectSearcher(
-                    $"SELECT * FROM Win32_LogonSession WHERE LogonId LIKE '%'"))
-                {
-                    foreach (ManagementObject logon in searcher.Get())
-                    {
-                        try
-                        {
-                            // Najdeme uživatele asociovaného s touto logon session
-                            using (var userSearcher = new ManagementObjectSearcher(
-                                $"ASSOCIATORS OF {{Win32_LogonSession.LogonId='{logon["LogonId"]}'}} WHERE AssocClass=Win32_LoggedOnUser"))
-                            {
-                                foreach (ManagementObject user in userSearcher.Get())
-                                {
-                                    string domain = user["Domain"]?.ToString();
-                                    string name = user["Name"]?.ToString();
-
-                                    if (!string.IsNullOrEmpty(name))
-                                    {
-                                        // Ověříme že session ID odpovídá
-                                        var processes = Process.GetProcessesByName("explorer");
-                                        foreach (var proc in processes)
-                                        {
-                                            try
-                                            {
-                                                if (proc.SessionId == sessionId)
-                                                {
-                                                    string owner = GetProcessOwner(proc.Id);
-                                                    if (!string.IsNullOrEmpty(owner))
-                                                    {
-                                                        return owner;
-                                                    }
-                                                }
-                                            }
-                                            catch { }
-                                            finally
-                                            {
-                                                proc.Dispose();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-                }
-            }
-            catch { }
-
-            // Alternativní metoda - přes explorer proces
-            try
-            {
-                var explorers = Process.GetProcessesByName("explorer");
-                foreach (var proc in explorers)
+                foreach (var proc in Process.GetProcessesByName("explorer"))
                 {
                     try
                     {
@@ -488,22 +461,23 @@ namespace PatronMonitoringAgent.Services
             return null;
         }
 
-        /// <summary>
-        /// Zkontroluje jestli tray aplikace běží pro daný session
-        /// </summary>
         private bool IsTrayRunningForSession(int sessionId)
         {
             try
             {
-                var trayProcesses = Process.GetProcessesByName("PatronMonitoringAgent.Tray");
-                bool isRunning = trayProcesses.Any(p => p.SessionId == sessionId);
-
-                foreach (var proc in trayProcesses)
+                foreach (var proc in Process.GetProcessesByName(_trayExeName))
                 {
-                    proc.Dispose();
+                    try
+                    {
+                        if (proc.SessionId == sessionId)
+                            return true;
+                    }
+                    finally
+                    {
+                        proc.Dispose();
+                    }
                 }
-
-                return isRunning;
+                return false;
             }
             catch (Exception ex)
             {
@@ -512,9 +486,6 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        /// <summary>
-        /// Spustí tray aplikaci v uživatelské session pomocí CreateProcessAsUser
-        /// </summary>
         private void StartTrayInUserSession(int sessionId)
         {
             IntPtr userToken = IntPtr.Zero;
@@ -523,7 +494,7 @@ namespace PatronMonitoringAgent.Services
 
             try
             {
-                string trayPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PatronMonitoringAgent.Tray.exe");
+                string trayPath = _trayPath.Value;
 
                 if (!File.Exists(trayPath))
                 {
@@ -531,18 +502,14 @@ namespace PatronMonitoringAgent.Services
                     return;
                 }
 
-                // Získáme token uživatele pro daný session
                 if (!WTSQueryUserToken((uint)sessionId, ref userToken))
                 {
                     int error = Marshal.GetLastWin32Error();
                     _logger.Warning($"Watchdog: WTSQueryUserToken failed for session {sessionId}, error: {error}. Trying fallback...");
-
-                    // Fallback na scheduled task
                     StartTrayViaScheduledTask(sessionId);
                     return;
                 }
 
-                // Duplikujeme token jako primary token
                 if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero,
                     SecurityImpersonation, TokenPrimary, ref duplicateToken))
                 {
@@ -552,25 +519,15 @@ namespace PatronMonitoringAgent.Services
                     return;
                 }
 
-                // Vytvoříme environment block pro uživatele
-                if (!CreateEnvironmentBlock(ref environment, duplicateToken, false))
-                {
-                    int error = Marshal.GetLastWin32Error();
-                    _logger.Warning($"Watchdog: CreateEnvironmentBlock failed, error: {error}");
-                    // Pokračujeme bez environment blocku
-                }
+                CreateEnvironmentBlock(ref environment, duplicateToken, false);
 
-                // Připravíme STARTUPINFO
                 var startupInfo = new STARTUPINFO
                 {
                     cb = Marshal.SizeOf(typeof(STARTUPINFO)),
-                    lpDesktop = @"winsta0\default",  // Standardní desktop
+                    lpDesktop = @"winsta0\default",
                     dwFlags = STARTF_USESHOWWINDOW,
                     wShowWindow = SW_SHOW
                 };
-
-                // Vytvoříme proces
-                uint creationFlags = CREATE_UNICODE_ENVIRONMENT;
 
                 if (!CreateProcessAsUser(
                     duplicateToken,
@@ -579,7 +536,7 @@ namespace PatronMonitoringAgent.Services
                     IntPtr.Zero,
                     IntPtr.Zero,
                     false,
-                    creationFlags,
+                    CREATE_UNICODE_ENVIRONMENT,
                     environment,
                     Path.GetDirectoryName(trayPath),
                     ref startupInfo,
@@ -587,13 +544,10 @@ namespace PatronMonitoringAgent.Services
                 {
                     int error = Marshal.GetLastWin32Error();
                     _logger.Error($"Watchdog: CreateProcessAsUser failed, error: {error}");
-
-                    // Fallback
                     StartTrayViaScheduledTask(sessionId);
                     return;
                 }
 
-                // Uzavřeme handles procesu
                 CloseHandle(processInfo.hProcess);
                 CloseHandle(processInfo.hThread);
 
@@ -615,9 +569,6 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        /// <summary>
-        /// Fallback metoda - spustí tray přes scheduled task
-        /// </summary>
         private void StartTrayViaScheduledTask(int sessionId)
         {
             try
@@ -629,70 +580,57 @@ namespace PatronMonitoringAgent.Services
                     return;
                 }
 
-                string trayPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PatronMonitoringAgent.Tray.exe");
-                string taskName = $"PatronTrayStart_{sessionId}_{DateTime.Now.Ticks}";
+                string trayPath = _trayPath.Value;
+                string taskName = $"PatronTrayStart_{sessionId}_{Environment.TickCount}";
 
-                // Vytvoříme scheduled task
-                var createArgs = $"/Create /TN \"{taskName}\" /TR \"\\\"{trayPath}\\\"\" /SC ONCE /ST 00:00 /RU \"{username}\" /F";
-
-                var createProcess = new Process
+                // Vytvoření a spuštění v jednom procesu
+                var psi = new ProcessStartInfo
                 {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "schtasks.exe",
-                        Arguments = createArgs,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true
-                    }
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Create /TN \"{taskName}\" /TR \"\\\"{trayPath}\\\"\" /SC ONCE /ST 00:00 /RU \"{username}\" /F",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true
                 };
 
-                createProcess.Start();
-                string output = createProcess.StandardOutput.ReadToEnd();
-                string error = createProcess.StandardError.ReadToEnd();
-                createProcess.WaitForExit(10000);
-
-                if (createProcess.ExitCode != 0)
+                using (var createProcess = Process.Start(psi))
                 {
-                    _logger.Warning($"Watchdog: schtasks create failed: {error}");
-                    return;
+                    createProcess?.WaitForExit(10000);
+
+                    if (createProcess?.ExitCode != 0)
+                    {
+                        string error = createProcess?.StandardError.ReadToEnd();
+                        _logger.Warning($"Watchdog: schtasks create failed: {error}");
+                        return;
+                    }
                 }
 
-                // Spustíme task
-                var runProcess = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "schtasks.exe",
-                        Arguments = $"/Run /TN \"{taskName}\"",
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    }
-                };
+                psi.Arguments = $"/Run /TN \"{taskName}\"";
+                psi.RedirectStandardError = false;
 
-                runProcess.Start();
-                runProcess.WaitForExit(5000);
+                using (var runProcess = Process.Start(psi))
+                {
+                    runProcess?.WaitForExit(5000);
+                }
 
                 _logger.Info($"Watchdog: Started tray via scheduled task for session {sessionId}");
 
-                // Cleanup - smažeme task po chvíli
-                Task.Delay(3000).ContinueWith(_ =>
+                // Async cleanup
+                _ = Task.Run(async () =>
                 {
+                    await Task.Delay(3000).ConfigureAwait(false);
                     try
                     {
-                        var deleteProcess = new Process
+                        using (var deleteProcess = Process.Start(new ProcessStartInfo
                         {
-                            StartInfo = new ProcessStartInfo
-                            {
-                                FileName = "schtasks.exe",
-                                Arguments = $"/Delete /TN \"{taskName}\" /F",
-                                UseShellExecute = false,
-                                CreateNoWindow = true
-                            }
-                        };
-                        deleteProcess.Start();
-                        deleteProcess.WaitForExit(5000);
+                            FileName = "schtasks.exe",
+                            Arguments = $"/Delete /TN \"{taskName}\" /F",
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        }))
+                        {
+                            deleteProcess?.WaitForExit(5000);
+                        }
                     }
                     catch { }
                 });
@@ -703,9 +641,6 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        /// <summary>
-        /// Získá vlastníka procesu pomocí WMI
-        /// </summary>
         private string GetProcessOwner(int processId)
         {
             try
@@ -715,14 +650,17 @@ namespace PatronMonitoringAgent.Services
                 {
                     foreach (ManagementObject obj in searcher.Get())
                     {
-                        string[] ownerInfo = new string[2];
-                        obj.InvokeMethod("GetOwner", ownerInfo);
-
-                        if (!string.IsNullOrEmpty(ownerInfo[0]))
+                        using (obj)
                         {
-                            if (!string.IsNullOrEmpty(ownerInfo[1]))
-                                return $"{ownerInfo[1]}\\{ownerInfo[0]}";
-                            return ownerInfo[0];
+                            var ownerInfo = new string[2];
+                            obj.InvokeMethod("GetOwner", ownerInfo);
+
+                            if (!string.IsNullOrEmpty(ownerInfo[0]))
+                            {
+                                return string.IsNullOrEmpty(ownerInfo[1])
+                                    ? ownerInfo[0]
+                                    : $"{ownerInfo[1]}\\{ownerInfo[0]}";
+                            }
                         }
                     }
                 }
@@ -735,12 +673,8 @@ namespace PatronMonitoringAgent.Services
         {
             try
             {
-                if (File.Exists(file))
-                {
-                    var content = File.ReadAllText(file);
-                    if (DateTime.TryParse(content, out var ts))
-                        return ts;
-                }
+                if (File.Exists(file) && DateTime.TryParse(File.ReadAllText(file), out var ts))
+                    return ts;
             }
             catch { }
             return DateTime.MinValue;
@@ -754,7 +688,7 @@ namespace PatronMonitoringAgent.Services
                     ? $"{now:o} | {what} not running\r\n"
                     : $"{now:o} | {what} missed heartbeat since {lastTick:o}\r\n";
 
-                string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "watchdog_incidents.log");
+                string logPath = Path.Combine(_baseDirectory, "watchdog_incidents.log");
                 File.AppendAllText(logPath, logMessage);
             }
             catch (Exception ex)
@@ -763,32 +697,52 @@ namespace PatronMonitoringAgent.Services
             }
         }
 
-        private void RestartService(string serviceName)
+        private async Task RestartServiceAsync(string serviceName, CancellationToken token)
         {
-            try
+            await Task.Run(async () =>
             {
-                using (var sc = new ServiceController(serviceName))
+                try
                 {
-                    if (sc.Status != ServiceControllerStatus.Stopped &&
-                        sc.Status != ServiceControllerStatus.StopPending)
+                    using (var sc = new ServiceController(serviceName))
                     {
-                        sc.Stop();
-                        sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                        if (sc.Status != ServiceControllerStatus.Stopped &&
+                            sc.Status != ServiceControllerStatus.StopPending)
+                        {
+                            sc.Stop();
+
+                            // Async čekání na zastavení
+                            while (sc.Status != ServiceControllerStatus.Stopped)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                await Task.Delay(500, token).ConfigureAwait(false);
+                                sc.Refresh();
+                            }
+                        }
+
+                        sc.Start();
+
+                        // Async čekání na spuštění
+                        while (sc.Status != ServiceControllerStatus.Running)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            await Task.Delay(500, token).ConfigureAwait(false);
+                            sc.Refresh();
+                        }
+
+                        _logger.Info($"Watchdog: Successfully restarted service {serviceName}");
                     }
-                    sc.Start();
-                    sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
                 }
-                _logger.Info($"Watchdog: Successfully restarted service {serviceName}");
-            }
-            catch (Exception ex)
-            {
-                _logger.Error($"Watchdog: Service restart failed for {serviceName}.", ex);
-            }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"Watchdog: Service restart failed for {serviceName}.", ex);
+                }
+            }, token).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Pomocná třída pro uchování informací o uživatelském session
-        /// </summary>
         private class UserSession
         {
             public int SessionId { get; set; }

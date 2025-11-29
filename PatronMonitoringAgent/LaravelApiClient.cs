@@ -19,9 +19,9 @@ namespace PatronMonitoringAgent
         {
             public const string HealthCheck = "/api/health";
             public const string Register = "/api/clients/register";
-            public static string Heartbeat(string uuid) => $"/api/clients/{uuid}/heartbeat";
-            public static string Logs(string uuid) => $"/api/clients/{uuid}/logs";
-            public static string Shutdown(string uuid) => $"/api/clients/{uuid}/shutdown";
+            public static string Heartbeat(string uuid) => $"/api/client/{uuid}/heartbeat";
+            public static string Logs(string uuid) => $"/api/client/{uuid}/logs";
+            public static string Shutdown(string uuid) => $"/api/client/{uuid}/shutdown";
         }
 
 

@@ -59,7 +59,7 @@ namespace PatronMonitoringAgent
             if (_runner != null)
             {
                 _runner?.OnShutdown();
-                OnStop();
+                //OnStop();
             }
 
             base.OnShutdown();
